@@ -1,15 +1,39 @@
-# 여보세요 (Yeoboseyo) v1.1.0
+# 여보세요 (Yeoboseyo) v1.1.1
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.1.0` (`versionCode 3`)
+- 버전: `1.1.1` (`versionCode 4`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.1.1 변경 사항
+
+### 1. 컬러 피커 하단 `취소` / `완료` 버튼이 3버튼 내비게이션 바와 겹치던 문제 수정
+- **원인**: `ui/YeoboseyoUi.kt` 의 `ColorPickerDialog` 는 `Dialog(properties = DialogProperties(usePlatformDefaultWidth = false))` 로 화면을 가득 채우고
+  높이를 `heightIn(max = screenHeightDp - 48)` 로만 제한했습니다. targetSdk 35(Android 15+)에서는 앱이 edge-to-edge 로 강제되어
+  **다이얼로그 창도 상태바·내비게이션 바 뒤까지 그려지므로**, `screenHeightDp` 에 들어 있는 내비게이션 바 높이를 빼도 카드가 그만큼 아래로 내려가
+  `취소 | 완료` 줄이 3버튼 내비게이션 바(`||| ○ <`)와 정확히 겹쳤습니다.
+- **수정**: 다이얼로그 창을 `decorFitsSystemWindows = false` 로 명시하고, 내용을 `WindowInsets.safeDrawing` 으로 패딩했습니다.
+  `safeDrawing` = `systemBars`(상단 상태바 + 하단 내비게이션 바) ∪ `displayCutout` ∪ `ime`(키보드) 이므로
+  - 카드는 상태바 아래, 3버튼 내비게이션 바 위(바깥 여백 16dp 추가), 키보드 위 안전 영역 안에만 놓입니다.
+  - `#HEX` / `R·G·B` 입력으로 키보드가 올라오면 안전 영역이 그만큼 줄어 카드와 입력칸·`취소 | 완료` 버튼이 키보드 위로 올라옵니다.
+  - 고정 높이(`screenHeightDp - 48`)를 없애고 Box 의 안전 영역 제약을 그대로 쓰므로, 남는 높이는 가운데 스크롤 영역(팔레트 그리드·스펙트럼)만 줄어듭니다.
+  - 태블릿에서 카드가 지나치게 넓어지지 않도록 최대 폭 420dp 를 둡니다(휴대폰에서는 변화 없음).
+- **함께 점검·보강한 화면·다이얼로그**
+  - 메인 화면(설정·히스토리 탭 포함): `MainActivity.enableEdgeToEdge()` + 루트 `Column` 의 `windowInsetsPadding(WindowInsets.safeDrawing)` 은 이미 적용되어 있어 변경 없음.
+  - 히스토리 `전체 비우기` 확인 `AlertDialog` 와 공유 대상 `어디로 보낼까요?` `AlertDialog`: 다이얼로그 창도 edge-to-edge 가 되므로 `modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)` 를 추가했습니다.
+  - 공유 대상 목록은 최근 앱을 10개까지 보여 주면 길어지므로 목록 `Column` 에 `verticalScroll` 을 붙여 남는 높이 안에서 스크롤되고 `닫기` 버튼은 항상 보이게 했습니다.
+  - 플로팅 오버레이(버블·캡슐·다이얼)는 이미 내비게이션 바 높이를 예약(`BOTTOM_RESERVED_DP = 96`, 캡슐 `navBarHeight() + 14dp`)하고 있어 변경 없음.
+
+### 2. 표준 50색 스와치 번호 가독성 개선
+- 번호 글자가 반투명(60% 검정 / 70% 흰색)이라 `4`번 스카이 블루처럼 중간 밝기 칸 위에서 대비가 3:1 아래(2.9~3.2:1)로 묻혀 보였습니다.
+- `ColorMath.contrastRatio`(WCAG 대비비)·`ColorMath.contrastInk`(흰색 `#FFFFFF` 와 진한 글자 `#111827` 중 대비가 큰 쪽)을 추가하고 `PaletteColor.numberInk` 가 이를 쓰도록 바꿨습니다.
+  이제 50색 전부 4.2:1 이상(최저 12번 일렉트릭 퍼플 4.23:1, 4번은 진한 글자 4.33:1)이며 팔레트 50색 구성·기본 테마 `#1F2937`·화면 디자인은 그대로입니다.
 
 ## v1.1.0 변경 사항
 
@@ -129,17 +153,17 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **79건 전부 통과** (기존 51건 + 신규 28건)
-  - `MruOpsTest` 11 · `SettingsTest` 12 · `HistoryTest` 9 · `ColorMathTest` 8 · `RadialDialGeometryTest` 8 ·
-    `YeoboseyoPaletteTest` 7 · `ShareRowOpsTest` 6 · `ShareLogicTest` 6 · `BubbleGeometryTest` 5 · `RecognizerTextTest` 4 · `ClipboardActionTest` 3
+- JVM 단위 테스트 **81건 전부 통과** (v1.1.0의 79건 + v1.1.1 신규 2건: `ColorMath.contrastRatio/contrastInk`·50색 스와치 번호 대비 4.2:1 이상)
+  - `MruOpsTest` 11 · `SettingsTest` 12 · `HistoryTest` 9 · `ColorMathTest` 9 · `RadialDialGeometryTest` 8 ·
+    `YeoboseyoPaletteTest` 8 · `ShareRowOpsTest` 6 · `ShareLogicTest` 6 · `BubbleGeometryTest` 5 · `RecognizerTextTest` 4 · `ClipboardActionTest` 3
   - 신규: `YeoboseyoPalette` 50색 번호·중복·HEX 유효성·확정 목록 순서·기본값 42번 / `ColorMath` HEX 정규화·RGB↔HSV 왕복·휘도 대비 색 /
     `RadialDialGeometry` 좌우 반전·88~96dp 반지름·120~140°·화면 경계 클램핑·7개 이상 2단 겹침 방지·hitTest·바깥 영역 판정 /
     `SettingsCodec` 신규 3필드 왕복·레거시 7/8필드 하위 호환·잘못된 값 폴백
 - Android Lint release: **오류 0건** (경고 7건 — API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더 권고 수준)
-- 릴리스 APK: `Yeoboseyo-v1.1.0.apk` (**1,192,267 bytes**, 약 1.19MB)
-  - SHA-256 `001affde88255deb60db4485f882aee2f1478d45a4e5163d427cf7d86d359adc`
+- 릴리스 APK: `Yeoboseyo-v1.1.1.apk` (**1,192,395 bytes**, 약 1.19MB)
+  - SHA-256 `bd9e7fe7b55442ce877b7ab72ca24c4029ef53a1dda27bef69e1f6e7c82e3710`
   - 서명 인증서: `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
-    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0·v1.0.1 과 동일 → 덮어쓰기 업데이트 가능)
+    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0·v1.0.1·v1.1.0 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
 
 ## 설치 후 실기기에서 확인할 것
@@ -147,6 +171,7 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 
 1. **아이콘·첫 화면**: 런처에 차콜 그레이 배경 + 흰색 수화기·파형 아이콘으로 보이고, 앱을 열면 헤더·스위치·슬라이더가 차콜 그레이인지 확인합니다.
+1-1. **v1.1.1 컬러 피커 하단 버튼**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` 를 열면 `취소 | 완료` 가 내비게이션 바 **위로 16dp 이상 띄워져** 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지 확인합니다. 공유 대상 목록(`어디로 보낼까요?`)과 `전체 비우기` 확인창도 내비게이션 바에 가리지 않는지 봐 주세요.
 2. **테마 컬러 피커**: 설정 › `테마 컬러` → `표준` 탭 50색 격자(42번 선택 표시) → `사용자 지정` 탭 2D 스펙트럼 드래그·밝기 슬라이더·HEX/RGB 직접 입력·최근 색 5개 → `완료` 후 **떠 있는 버블 색·다이얼 하이라이트·파형·화면 전체**가 즉시 바뀌고 앱을 껐다 켜도 유지되는지 확인합니다.
 3. **다이얼 엄지 반경 체감**: 다른 앱에서 버블 1탭 → 말하기 → 다이얼이 버블 가까이(반지름 약 93dp)에 좁은 부채꼴로 펼쳐져 엄지만 살짝 움직여 위(`클립보드`)에서 아래(`기타`)까지 닿는지, 버블을 반대쪽 가장자리로 옮기면 다이얼 방향이 반전되는지 확인합니다.
 4. **다이얼 선택**: 아이콘 톡 탭 · 엄지로 밀어 하이라이트 후 떼기 둘 다 동작하는지, 최근 앱이 7개 이상일 때 2단(안쪽/바깥쪽)으로 겹치지 않는지, 바깥 빈 영역·`✕`로 닫히는지 확인합니다.

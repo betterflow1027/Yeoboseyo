@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -80,7 +79,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -311,6 +309,8 @@ fun YeoboseyoScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
+            // v1.1.1: 다이얼로그 창이 edge-to-edge 여도 카드가 상태바·내비게이션 바에 닿지 않게 안전 영역 패딩을 둔다.
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             title = { Text("히스토리를 모두 비울까요?", fontWeight = FontWeight.SemiBold) },
             text = { Text("변환된 텍스트 기록이 전부 지워지며 되돌릴 수 없어요.") },
             confirmButton = {
@@ -777,7 +777,6 @@ private fun ColorPickerDialog(
     onConfirm: (String) -> Unit
 ) {
     val accent = LocalYeoAccent.current
-    val cfg = LocalConfiguration.current
     val startHex = remember(initialHex) { ColorMath.normalizeHex(initialHex) ?: YeoboseyoPalette.DEFAULT_HEX }
 
     var tab by remember { mutableIntStateOf(0) } // 0 = 표준, 1 = 사용자 지정
@@ -833,18 +832,29 @@ private fun ColorPickerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        // v1.1.1: Android 15+(targetSdk 35) edge-to-edge 환경에서는 다이얼로그 창도 상태바·내비게이션 바 뒤까지
+        // 그려진다(예전에는 heightIn(max = screenHeightDp - 48) 로 버텼지만 3버튼 내비게이션 바와 겹쳤다).
+        // 창을 명시적으로 edge-to-edge 로 두고, 아래에서 WindowInsets.safeDrawing 으로 인셋을 직접 피한다.
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                // safeDrawing = systemBars(상단 상태바 + 하단 3버튼 내비게이션 바) ∪ displayCutout ∪ ime(키보드).
+                // 그래서 카드가 상태바 아래·내비게이션 바 위·키보드 위 안전 영역 안에만 놓인다.
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .heightIn(max = (cfg.screenHeightDp - 48).dp)
+                    // 높이 상한은 Box 가 준 (안전 영역 - 바깥 여백) 제약을 그대로 쓴다 — 키보드가 올라오면 자동으로 줄고,
+                    // 가운데 스크롤 영역(weight(1f, fill = false))만 그만큼 작아진다.
                     .clip(RoundedCornerShape(28.dp))
                     .background(Color.White)
                     .padding(horizontal = 18.dp)
@@ -1557,9 +1567,16 @@ private fun ShareTargetDialog(
     val hasApps = chips.any { it is ShareChip.App }
     AlertDialog(
         onDismissRequest = onDismiss,
+        // v1.1.1: 다이얼로그 창이 edge-to-edge 여도 카드가 상태바·내비게이션 바에 닿지 않게 안전 영역 패딩을 둔다.
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         title = { Text("어디로 보낼까요?", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(modifier = Modifier.widthIn(min = 240.dp)) {
+            // 최근 앱을 10개까지 보여 주면 목록이 길어지므로, 남는 높이 안에서 스크롤되게 한다(닫기 버튼은 항상 보임).
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 240.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 chips.forEach { chip ->
                     when (chip) {
                         ShareChip.Clipboard -> ShareDialogRow(

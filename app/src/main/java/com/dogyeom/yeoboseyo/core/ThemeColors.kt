@@ -119,6 +119,23 @@ object ColorMath {
 
     fun onAccent(accent: Int): Int = if (isLight(accent)) TEXT_DARK else WHITE
 
+    /** WCAG 대비비(1~21) — 두 색 중 밝은 쪽과 어두운 쪽 휘도로 계산한다. */
+    fun contrastRatio(a: Int, b: Int): Float {
+        val la = luminance(a)
+        val lb = luminance(b)
+        val hi = maxOf(la, lb)
+        val lo = minOf(la, lb)
+        return (hi + 0.05f) / (lo + 0.05f)
+    }
+
+    /**
+     * 배경색 위 작은 글자색 — 흰색(WHITE)과 진한 글자(TEXT_DARK) 중 WCAG 대비가 더 높은 쪽을 고른다.
+     * v1.1.1: 스와치 번호처럼 9sp 작은 글자는 반투명(60~70%) 글자가 중간 밝기 색 위에서 3:1 아래로 묻혀
+     * 보였으므로, 반투명 대신 불투명 글자로 대비가 큰 쪽을 쓴다(50색 전부 4.2:1 이상).
+     */
+    fun contrastInk(background: Int): Int =
+        if (contrastRatio(background, WHITE) >= contrastRatio(background, TEXT_DARK)) WHITE else TEXT_DARK
+
     /** [from] 에 [to] 를 [ratio](0~1) 만큼 섞는다. */
     fun blend(from: Int, to: Int, ratio: Float): Int {
         val t = ratio.coerceIn(0f, 1f)
@@ -153,8 +170,8 @@ object ColorMath {
 data class PaletteColor(val number: Int, val name: String, val hex: String) {
     val argb: Int get() = ColorMath.hexToArgb(hex) ?: ColorMath.BLACK
     val isLight: Boolean get() = ColorMath.isLight(argb)
-    /** 스와치 번호 표시 색(밝은 칸 위 진한 글자 / 어두운 칸 위 밝은 글자). */
-    val numberInk: Int get() = if (isLight) (0x99000000).toInt() else (0xB3FFFFFF).toInt()
+    /** 스와치 번호 표시 색 — 스와치 배경과 대비가 가장 큰 흰색/진한 글자(불투명). */
+    val numberInk: Int get() = ColorMath.contrastInk(argb)
 }
 
 /** 사용자가 확정한 50색 표준 팔레트. 기본값은 42번 차콜 그레이(#1F2937). */

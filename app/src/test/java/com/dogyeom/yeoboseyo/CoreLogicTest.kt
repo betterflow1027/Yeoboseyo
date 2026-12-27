@@ -624,6 +624,34 @@ class YeoboseyoPaletteTest {
         // 잘못된 값은 무시
         assertEquals(list, ColorHistoryOps.touch(list, "nope"))
     }
+
+    @Test
+    fun `palette number ink keeps at least 4 to 1 contrast on every swatch`() {
+        // v1.1.1: 9sp 번호가 중간 밝기 스와치(4번 스카이 블루 등) 위에서 묻혀 보이지 않도록,
+        // 50색 전부 흰색/진한 글자 중 WCAG 대비가 큰 쪽을 고른다.
+        var worst = Float.MAX_VALUE
+        var worstHex = ""
+        for (c in YeoboseyoPalette.colors) {
+            val ink = c.numberInk
+            assertTrue(ink == ColorMath.WHITE || ink == ColorMath.TEXT_DARK)
+            val ratio = ColorMath.contrastRatio(c.argb, ink)
+            val best = maxOf(
+                ColorMath.contrastRatio(c.argb, ColorMath.WHITE),
+                ColorMath.contrastRatio(c.argb, ColorMath.TEXT_DARK)
+            )
+            assertEquals(best, ratio, 0.0001f)
+            if (ratio < worst) {
+                worst = ratio
+                worstHex = c.hex
+            }
+        }
+        assertTrue("worst $worstHex $worst", worst >= 4.2f)
+        // 스크린샷에서 어둡게 묻혀 보이던 4번 스카이 블루는 진한 글자, 어두운 색은 흰 글자
+        assertEquals(ColorMath.TEXT_DARK, YeoboseyoPalette.byNumber(4)!!.numberInk)
+        assertEquals(ColorMath.WHITE, YeoboseyoPalette.byNumber(1)!!.numberInk)
+        assertEquals(ColorMath.WHITE, YeoboseyoPalette.byNumber(42)!!.numberInk)
+        assertEquals(ColorMath.TEXT_DARK, YeoboseyoPalette.byNumber(30)!!.numberInk)
+    }
 }
 
 class ColorMathTest {
@@ -744,6 +772,22 @@ class ColorMathTest {
         val yellow = ColorMath.hexToArgb("#EAB308")!!
         assertEquals(yellow, ColorMath.onDark(yellow))
         assertEquals(ColorMath.WHITE, ColorMath.onDark(ColorMath.WHITE))
+    }
+
+    @Test
+    fun `contrast ratio and ink pick the more readable of white and dark`() {
+        assertEquals(21f, ColorMath.contrastRatio(ColorMath.BLACK, ColorMath.WHITE), 0.01f)
+        assertEquals(1f, ColorMath.contrastRatio(ColorMath.WHITE, ColorMath.WHITE), 0.0001f)
+        assertEquals(ColorMath.WHITE, ColorMath.contrastInk(ColorMath.hexToArgb("#1F2937")!!))
+        assertEquals(ColorMath.TEXT_DARK, ColorMath.contrastInk(ColorMath.hexToArgb("#EAB308")!!))
+        // 중간 밝기(#0284C7)는 진한 글자(4.33:1)가 흰 글자(4.10:1)보다 조금 더 높다
+        val sky = ColorMath.hexToArgb("#0284C7")!!
+        assertEquals(ColorMath.TEXT_DARK, ColorMath.contrastInk(sky))
+        assertEquals(ColorMath.WHITE, ColorMath.contrastInk(ColorMath.hexToArgb("#6366F1")!!))
+        // 대비비는 대칭이고 4:1 이상
+        val white = ColorMath.WHITE
+        assertEquals(ColorMath.contrastRatio(sky, white), ColorMath.contrastRatio(white, sky), 0.0001f)
+        assertTrue(ColorMath.contrastRatio(sky, white) >= 4f)
     }
 }
 
