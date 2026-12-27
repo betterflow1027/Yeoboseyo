@@ -48,18 +48,24 @@ import com.dogyeom.yeoboseyo.core.AppTarget
 import com.dogyeom.yeoboseyo.core.BubbleGeometry
 import com.dogyeom.yeoboseyo.core.ClipboardAction
 import com.dogyeom.yeoboseyo.core.ClipboardSink
+import com.dogyeom.yeoboseyo.core.ColorMath
+import com.dogyeom.yeoboseyo.core.RadialDialGeometry
 import com.dogyeom.yeoboseyo.core.RecognizerText
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
+import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppPrefs
 import com.dogyeom.yeoboseyo.data.AppRepository
 import kotlin.math.hypot
 
 /**
- * 다른 앱 위에 뜨는 잔디색 마이크 버블(FGS)과, 버블을 한 번 누르면 열리는
- * 하단 다크 캡슐(실시간 STT → 공유 목록: 클립보드 고정 첫 번째 + 최근 공유 앱 + 기타)을 담당한다.
- * 인식 완료 시 자동 복사하지 않는다 — '클립보드' 칩을 누를 때만 복사하고 배지·토스트 없이 캡슐을 닫는다.
- * 음성 오디오 파일은 어디에도 저장하지 않는다. 변환된 글자만 히스토리에 남는다.
+ * 다른 앱 위에 뜨는 포인트 컬러 마이크 버블(FGS)과, 버블을 누르면 열리는
+ * 슬림 인식 캡슐(실시간 STT) · 초컴팩트 한 손 부채꼴 다이얼(기본 공유 UI) · 하단 캡슐 공유 칩을 담당한다.
+ *  - 1탭: 말하고(STT) → 끝나면 부채꼴 다이얼(또는 설정에 따라 하단 캡슐)에서 클립보드·앱 선택.
+ *  - 길게 누르기(약 400ms): 다이얼 먼저 → 대상 선택 → 바로 말하기(STT) → 인식 끝나면 그 대상으로 즉시 복사/공유.
+ *  - 인식 완료 시 자동 복사하지 않는다 — '클립보드'를 골랐을 때만 복사하고 배지·토스트 없이 닫는다.
+ *  - 음성 오디오 파일은 어디에도 저장하지 않는다. 변환된 글자만 히스토리에 남는다.
  */
 class FloatingBubbleService : Service(), RecognitionListener {
 
@@ -72,6 +78,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val EDGE_MARGIN_DP = 10
         private const val TOP_MARGIN_DP = 56
         private const val BOTTOM_RESERVED_DP = 96
+        private const val LONG_PRESS_MS = 400L
 
         @Volatile
         var isRunning: Boolean = false
@@ -79,6 +86,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
     }
 
     private enum class CapsuleState { HIDDEN, LISTENING, DONE, EMPTY }
+
+    /** 다이얼을 띄운 이유 — 1탭(STT 후 선택) 또는 길게 누르기(대상 먼저 선택 → STT). */
+    private enum class DialMode { AFTER_STT, PRESELECT }
 
     private lateinit var wm: WindowManager
     private val main = Handler(Looper.getMainLooper())
@@ -105,6 +115,14 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var finalText: String = ""
     private var stopping = false
 
+    // ── 부채꼴 다이얼 ───────────────────────────────────────
+    private var dialView: RadialDialView? = null
+    private var dialParams: WindowManager.LayoutParams? = null
+    private var dialChips: List<ShareChip> = emptyList()
+    private var dialMode: DialMode = DialMode.AFTER_STT
+    /** 길게 누르기로 미리 고른 대상 — STT 가 끝나면 이 대상으로 바로 복사/공유한다. */
+    private var pendingTarget: ShareChip? = null
+
     // ── 음성 인식 ────────────────────────────────────────────
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
@@ -118,16 +136,22 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
     }
 
+    private fun accentHex(): String = AppRepository.settings.value.accentColorHex
+
+    private fun accentArgb(): Int = OverlayColors.accent(accentHex())
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             AppPrefs.KEY_SETTINGS -> main.post {
                 if (stopping) return@post
                 applyAppearance()
-                if (state == CapsuleState.DONE) rebuildShareRow()
+                val accent = accentArgb()
+                dialView?.setAccent(accent)
+                if (state == CapsuleState.DONE && capsuleRoot != null) rebuildShareRow()
             }
             AppPrefs.KEY_RECENT -> main.post {
                 if (stopping) return@post
-                if (state == CapsuleState.DONE) rebuildShareRow()
+                if (state == CapsuleState.DONE && capsuleRoot != null) rebuildShareRow()
             }
         }
     }
@@ -188,6 +212,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         stopRecognition(cancel = true)
         recognizer?.destroy()
         recognizer = null
+        removeDialWindow()
         removeCapsuleWindow()
         removeBubbleWindow()
         AppRepository.updateSettings(this) { it.copy(bubbleEnabled = false) }
@@ -241,6 +266,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
             if (cRoot.isAttachedToWindow) wm.updateViewLayout(cRoot, cParams)
             applyCapsuleBottomPadding(cRoot)
         }
+        // 다이얼이 열려 있으면 새 화면 크기로 다시 배치한다
+        if (dialView != null) {
+            val mode = dialMode
+            removeDialWindow()
+            openDial(mode)
+        }
     }
 
     // ── 버블 ────────────────────────────────────────────────
@@ -249,9 +280,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val s = AppRepository.settings.value
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
         bubbleSizePx = sizePx
+        val accent = accentArgb()
 
         val view = FrameLayout(this).apply {
-            background = ringCircleBg(OverlayColors.Green, Color.parseColor("#66FFFFFF"), dp(2))
+            background = ringCircleBg(accent, OverlayColors.White60, dp(2))
             contentDescription = "여보세요 음성 인식"
             isClickable = true
             isFocusable = true
@@ -261,6 +293,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
             ImageView(this).apply {
                 setImageResource(R.drawable.ic_stat_mic)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setColorFilter(ColorMath.onAccent(accent))
             },
             FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
         )
@@ -303,6 +336,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
             private var startY = 0
             private var moved = false
             private var downAt = 0L
+            private var longPressed = false
+            private var longPressRunnable: Runnable? = null
+
+            private fun cancelLongPress() {
+                longPressRunnable?.let { main.removeCallbacks(it) }
+                longPressRunnable = null
+            }
 
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
@@ -312,12 +352,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         startX = lp.x
                         startY = lp.y
                         moved = false
+                        longPressed = false
                         downAt = SystemClock.uptimeMillis()
+                        cancelLongPress()
+                        // 약 400ms 동안 손가락이 터치 슬롭 안에서 멈춰 있으면 길게 누르기
+                        val r = Runnable {
+                            longPressRunnable = null
+                            if (!moved && !longPressed && !stopping && dialView == null) {
+                                longPressed = true
+                                onBubbleLongPress()
+                            }
+                        }
+                        longPressRunnable = r
+                        main.postDelayed(r, LONG_PRESS_MS)
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = e.rawX - downRawX
                         val dy = e.rawY - downRawY
-                        if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slop) moved = true
+                        if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slop) {
+                            moved = true
+                            cancelLongPress()
+                        }
                         if (moved) {
                             val (sw, sh) = screenSize()
                             lp.x = (startX + dx.toInt()).coerceIn(0, (sw - lp.width).coerceAtLeast(0))
@@ -326,7 +381,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (moved) {
+                        cancelLongPress()
+                        if (longPressed) {
+                            longPressed = false
+                        } else if (moved) {
                             snapBubbleAndSave()
                         } else if (e.actionMasked == MotionEvent.ACTION_UP &&
                             SystemClock.uptimeMillis() - downAt < 450
@@ -339,6 +397,14 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 return true
             }
         })
+    }
+
+    /** 길게 누르기: 다이얼을 먼저 펼쳐 대상을 고르게 하고, 고르면 바로 음성 인식을 시작한다. */
+    private fun onBubbleLongPress() {
+        if (dialView != null) return
+        if (capsuleRoot != null || state != CapsuleState.HIDDEN) closeCapsule()
+        vibrateLight()
+        openDial(DialMode.PRESELECT)
     }
 
     private fun snapBubbleAndSave() {
@@ -355,17 +421,22 @@ class FloatingBubbleService : Service(), RecognitionListener {
         AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
     }
 
-    /** 설정 슬라이더(크기·투명도)를 실행 중인 버블에 바로 반영한다. */
+    /** 설정 슬라이더(크기·투명도)와 테마 컬러를 실행 중인 버블·파형·다이얼에 바로 반영한다. */
     private fun applyAppearance() {
         val s = AppRepository.settings.value
+        val accent = accentArgb()
+        waveform?.setAccentColor(ColorMath.onDark(accent))
+        dialView?.setAccent(accent)
         val view = bubbleView ?: return
         val lp = bubbleParams ?: return
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
+        // 테마 컬러는 버블 배경·아이콘 틴트에 항상 반영한다
+        view.background = ringCircleBg(accent, OverlayColors.White60, dp(2))
+        ((view as? ViewGroup)?.getChildAt(0) as? ImageView)?.setColorFilter(ColorMath.onAccent(accent))
         if (sizePx != bubbleSizePx || lp.width != sizePx) {
             bubbleSizePx = sizePx
             lp.width = sizePx
             lp.height = sizePx
-            view.background = ringCircleBg(OverlayColors.Green, Color.parseColor("#66FFFFFF"), dp(2))
             (view as? ViewGroup)?.getChildAt(0)?.let { icon ->
                 val iconSize = (sizePx * 0.52f).toInt()
                 val p = icon.layoutParams
@@ -428,6 +499,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         state = CapsuleState.HIDDEN
         recognizerText.reset()
         finalText = ""
+        pendingTarget = null
     }
 
     private fun removeCapsuleWindow() {
@@ -485,6 +557,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         val wave = WaveformView(this).apply {
             setLevel(0f)
+            setAccentColor(OverlayColors.accentOnDark(accentHex()))
         }
         topRow.addView(wave, LinearLayout.LayoutParams(dp(44), dp(30)).apply {
             marginEnd = dp(10)
@@ -497,7 +570,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         val status = TextView(this).apply {
             textSize = 11f
-            setTextColor(OverlayColors.GreenSoft)
+            setTextColor(OverlayColors.accentOnDark(accentHex()))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -543,14 +616,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
         root.setPadding(dp(4), dp(4), dp(4), navBarHeight() + dp(14))
     }
 
-    private fun pillButton(label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView =
+    private fun pillButton(
+        label: String,
+        bg: Int,
+        fg: Int,
+        strokeColor: Int? = null,
+        onClick: () -> Unit
+    ): TextView =
         TextView(this).apply {
             text = label
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(fg)
             gravity = Gravity.CENTER
-            background = roundedBg(bg, dp(17).toFloat())
+            background = roundedBg(bg, dp(17).toFloat(), strokeColor, if (strokeColor != null) dp(1) else 0)
             setPadding(dp(13), dp(7), dp(13), dp(7))
             isClickable = true
             isFocusable = true
@@ -576,10 +655,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val bottom = bottomActions ?: return
         top.removeAllViews()
         bottom.removeAllViews()
+        val accent = accentArgb()
+        val onAccent = ColorMath.onAccent(accent)
         when (state) {
             CapsuleState.LISTENING -> {
                 bottom.visibility = View.GONE
-                top.addView(pillButton("완료", OverlayColors.Green, OverlayColors.GreenInk) { onDoneTap() })
+                top.addView(pillButton("완료", accent, onAccent, strokeColor = OverlayColors.White30) { onDoneTap() })
                 top.addView(closeIconButton { closeCapsule() }, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
                     marginStart = dp(6)
                 })
@@ -596,7 +677,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
             else -> { // EMPTY
                 top.visibility = View.GONE
                 bottom.visibility = View.VISIBLE
-                bottom.addView(pillButton("다시", OverlayColors.Green, OverlayColors.GreenInk) { restartListening() })
+                bottom.addView(pillButton("다시", accent, onAccent, strokeColor = OverlayColors.White30) { restartListening() })
                 bottom.addView(closeIconButton { closeCapsule() }, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
                     marginStart = dp(6)
                 })
@@ -607,8 +688,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun showListeningUi() {
         waveform?.setActive(true)
+        waveform?.setAccentColor(OverlayColors.accentOnDark(accentHex()))
         statusView?.text = "듣고 있어요…"
-        statusView?.setTextColor(OverlayColors.GreenSoft)
+        statusView?.setTextColor(OverlayColors.accentOnDark(accentHex()))
         textView?.text = ""
         shareScroll?.visibility = View.GONE
         updateActionsRow()
@@ -618,7 +700,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         state = CapsuleState.EMPTY
         waveform?.setActive(false)
         statusView?.text = message
-        statusView?.setTextColor(Color.parseColor("#FCA5A5"))
+        statusView?.setTextColor(OverlayColors.ErrorText)
         textView?.text = ""
         shareScroll?.visibility = View.GONE
         updateActionsRow()
@@ -671,7 +753,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_copy_chip)
-            setColorFilter(OverlayColors.Green)
+            setColorFilter(OverlayColors.accentInk(accentHex()))
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         chip.addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
@@ -878,8 +960,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
     }
 
     /**
-     * 인식 완료(또는 완료 탭): 히스토리 기록 → (설정에 따라) 공유 목록 표시 또는 기본 공유 시트 바로 열기.
-     * 자동 복사·복사됨 배지·토스트는 없다. 복사는 사용자가 '클립보드' 칩을 누를 때만 한다.
+     * 인식 완료(또는 완료 탭): 히스토리 기록 → 길게 누르기로 미리 고른 대상이 있으면 그곳으로 바로 보내고,
+     * 아니면 설정에 따라 한 손 부채꼴 다이얼(기본)·하단 캡슐 공유 칩·기본 공유 시트를 연다.
+     * 자동 복사·복사됨 배지·토스트는 없다. 복사는 '클립보드'를 골랐을 때만 한다.
      */
     private fun completeWith(raw: String) {
         val text = raw.trim()
@@ -895,19 +978,157 @@ class FloatingBubbleService : Service(), RecognitionListener {
         AppRepository.addHistory(this, text)
         vibrateLight()
 
-        if (AppRepository.settings.value.autoShareSheet) {
+        // 길게 누르기 → 대상 먼저 선택 → STT: 다이얼을 다시 띄우지 않고 고른 대상으로 바로 복사/공유
+        val pending = pendingTarget
+        if (pending != null) {
+            pendingTarget = null
+            performChip(pending, text)
+            return
+        }
+
+        val s = AppRepository.settings.value
+        if (s.autoShareSheet) {
             // 설정 ON: 캡슐을 접고 기본 시스템 공유 시트를 바로 연다(고른 앱은 EXTRA_CHOSEN_COMPONENT 로 추적).
             ShareHelper.shareViaSheet(this, text)
             closeCapsule()
             return
         }
+        if (s.shareUiMode == ShareUiMode.DIAL) {
+            // 기본: 하단 인식 캡슐을 접고 버블 주변에 초컴팩트 부채꼴 다이얼 + 텍스트 말풍선을 바로 펼친다.
+            removeCapsuleWindow()
+            openDial(DialMode.AFTER_STT)
+            return
+        }
 
         statusView?.text = ShareRowOps.DONE_STATUS
-        statusView?.setTextColor(OverlayColors.GreenSoft)
+        statusView?.setTextColor(OverlayColors.accentOnDark(accentHex()))
         textView?.text = text
         rebuildShareRow()
         shareScroll?.visibility = View.VISIBLE
         updateActionsRow()
+    }
+
+    // ── 한 손 부채꼴 다이얼 ──────────────────────────────────
+
+    private fun openDial(mode: DialMode) {
+        if (dialView != null) return
+        val lpBubble = bubbleParams ?: return
+        val s = AppRepository.settings.value
+        val chips = ShareRowOps.chips(AppRepository.recent.value, s.recentCount)
+        val entries = chips.map { chip ->
+            when (chip) {
+                ShareChip.Clipboard -> DialEntry(
+                    chip = chip,
+                    label = ShareRowOps.CLIPBOARD_LABEL,
+                    icon = ContextCompat.getDrawable(this, R.drawable.ic_copy_chip)?.mutate()
+                )
+                is ShareChip.App -> {
+                    val info = AppInfoLoader.load(this, chip.target)
+                    DialEntry(chip = chip, label = info.label, icon = info.icon?.mutate())
+                }
+                ShareChip.Others -> DialEntry(
+                    chip = chip,
+                    label = ShareRowOps.OTHERS_LABEL,
+                    icon = ContextCompat.getDrawable(this, R.drawable.ic_dial_others)?.mutate()
+                )
+            }
+        }
+        val (sw, sh) = screenSize()
+        val cx = lpBubble.x + lpBubble.width / 2f
+        val cy = lpBubble.y + lpBubble.height / 2f
+        val layout = RadialDialGeometry.layout(
+            itemCount = entries.size,
+            bubbleCenterX = cx,
+            bubbleCenterY = cy,
+            bubbleRadiusPx = lpBubble.width / 2f,
+            screenW = sw.toFloat(),
+            screenH = sh.toFloat(),
+            density = resources.displayMetrics.density
+        )
+        val view = RadialDialView(
+            context = this,
+            layout = layout,
+            entries = entries,
+            accentArgb = accentArgb(),
+            message = if (mode == DialMode.AFTER_STT) finalText else "",
+            onSelect = { index -> onDialSelect(index) },
+            onDismiss = { closeDial() }
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        runCatching { wm.addView(view, params) }.onFailure { return }
+        dialView = view
+        dialParams = params
+        dialChips = chips
+        dialMode = mode
+    }
+
+    private fun removeDialWindow() {
+        val v = dialView ?: return
+        dialView = null
+        dialParams = null
+        if (v.isAttachedToWindow) runCatching { wm.removeView(v) }
+    }
+
+    /** ✕ · 바깥쪽 빈 영역 · 가운데 버블 탭으로 닫기 — 아무 것도 보내지 않는다. */
+    private fun closeDial() {
+        removeDialWindow()
+        dialChips = emptyList()
+        pendingTarget = null
+        state = CapsuleState.HIDDEN
+        recognizerText.reset()
+        finalText = ""
+    }
+
+    private fun onDialSelect(index: Int) {
+        val chip = dialChips.getOrNull(index) ?: return
+        val mode = dialMode
+        val text = finalText
+        removeDialWindow()
+        dialChips = emptyList()
+        if (mode == DialMode.PRESELECT) {
+            // 길게 누르기: 대상을 먼저 고르면 바로 STT 시작 → 끝나면 이 대상으로 즉시 복사/공유
+            pendingTarget = chip
+            state = CapsuleState.HIDDEN
+            finalText = ""
+            recognizerText.reset()
+            openCapsule()
+            return
+        }
+        // 1탭(인식 후): 고른 대상을 즉시 실행
+        state = CapsuleState.HIDDEN
+        finalText = ""
+        recognizerText.reset()
+        if (text.isBlank()) return
+        performChip(chip, text)
+    }
+
+    /** 공유 칩 한 개 실행 — 클립보드(복사+진동 후 닫기) · 최근 앱(바로 전송) · 기타(공유 시트). */
+    private fun performChip(chip: ShareChip, text: String) {
+        when (chip) {
+            ShareChip.Clipboard -> {
+                val copied = ClipboardAction.copy(clipboardSink, text)
+                if (copied) vibrateLight()
+                closeCapsule()
+            }
+            is ShareChip.App -> {
+                ShareHelper.shareToTarget(this, chip.target, text)
+                hideCapsuleSoon(350)
+            }
+            ShareChip.Others -> {
+                ShareHelper.shareViaSheet(this, text)
+                hideCapsuleSoon(450)
+            }
+        }
     }
 
     private fun vibrateLight() {

@@ -72,12 +72,20 @@ data class AppSettings(
     val bubbleX: Int = -1,
     val bubbleY: Int = -1,
     /** 인식이 끝나면 캡슐 대신 기본 시스템 공유 시트를 바로 연다(기본 OFF). */
-    val autoShareSheet: Boolean = false
+    val autoShareSheet: Boolean = false,
+    /** 1.1.0 테마 포인트 색('#RRGGBB'). 기본은 42번 차콜 그레이(#1F2937). */
+    val accentColorHex: String = YeoboseyoPalette.DEFAULT_HEX,
+    /** 1.1.0 공유 UI 방식 — 한 손 부채꼴 다이얼(기본) 또는 하단 캡슐. */
+    val shareUiMode: ShareUiMode = ShareUiMode.DIAL,
+    /** 1.1.0 컬러 피커 '최근에 사용한 색상'(최신순 최대 5개). */
+    val recentColorHexes: List<String> = emptyList()
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
         bubbleAlphaPct = bubbleAlphaPct.coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT),
-        recentCount = MruOps.clampLimit(recentCount)
+        recentCount = MruOps.clampLimit(recentCount),
+        accentColorHex = ColorMath.normalizeHex(accentColorHex) ?: YeoboseyoPalette.DEFAULT_HEX,
+        recentColorHexes = ColorHistoryOps.sanitize(recentColorHexes)
     )
 
     companion object {
@@ -89,8 +97,8 @@ data class AppSettings(
 }
 
 object SettingsCodec {
-    /** 현재 저장 필드 수(1.0.1에서 autoShareSheet 1개 추가). */
-    const val FIELD_COUNT = 8
+    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: accentColorHex·shareUiMode·recentColorHexes 3개 추가). */
+    const val FIELD_COUNT = 11
 
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
@@ -99,7 +107,10 @@ object SettingsCodec {
             if (v.historyEnabled) 1 else 0,
             if (v.bubbleEnabled) 1 else 0,
             v.bubbleX, v.bubbleY,
-            if (v.autoShareSheet) 1 else 0
+            if (v.autoShareSheet) 1 else 0,
+            v.accentColorHex,
+            v.shareUiMode.token,
+            v.recentColorHexes.joinToString(",")
         ).joinToString("|")
     }
 
@@ -117,7 +128,13 @@ object SettingsCodec {
             bubbleX = p[5].toIntOrNull() ?: -1,
             bubbleY = p[6].toIntOrNull() ?: -1,
             // 1.0.0에 저장된 7필드 값은 autoShareSheet 없음 → 기본 OFF
-            autoShareSheet = (p.getOrNull(7)?.toIntOrNull() ?: 0) != 0
+            autoShareSheet = (p.getOrNull(7)?.toIntOrNull() ?: 0) != 0,
+            // 1.0.1 이하 저장값(7·8필드)은 테마·모드·최근 색 필드가 없음 → 기본값으로 안전 복원
+            accentColorHex = ColorMath.normalizeHex(p.getOrNull(8)) ?: def.accentColorHex,
+            shareUiMode = ShareUiMode.fromToken(p.getOrNull(9)),
+            recentColorHexes = ColorHistoryOps.sanitize(
+                p.getOrNull(10)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+            )
         ).sanitized()
     }
 }

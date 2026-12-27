@@ -56,7 +56,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppRepository.init(this)
         setContent {
-            YeoboseyoTheme {
+            val accentHex = AppRepository.settings.value.accentColorHex
+            YeoboseyoTheme(accentHex = accentHex) {
                 YeoboseyoScreen(
                     tick = tick,
                     onToggleBubble = { wantOn -> onToggleBubble(wantOn) },

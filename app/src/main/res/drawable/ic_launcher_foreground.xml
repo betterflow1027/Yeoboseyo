@@ -5,25 +5,23 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 마이크 캡슐 -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,34 m-9,0 a9,13 0 1,0 18,0 a9,13 0 1,0 -18,0 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,38 h0.01" />
-    <!-- 마이크 받침 아치 -->
+    <!-- 음성 파형 (왼쪽) -->
     <path
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
+        android:strokeWidth="4.4"
         android:strokeLineCap="round"
+        android:strokeLineJoin="round"
         android:fillColor="#00000000"
-        android:pathData="M40,50 C40,60 46,67 54,67 C62,67 68,60 68,50" />
-    <!-- 스탠드 -->
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000"
-        android:pathData="M54,67 L54,77 M45,77 L63,77" />
+        android:pathData="M25.5,55 L29.5,55 L32.5,47 L36,63 L40,42.5 L43.8,66.5 L47.3,48 L50.6,59 L53.4,55" />
+
+    <!-- 수화기 (오른쪽, 대각선) -->
+    <group
+        android:translateX="53.9"
+        android:translateY="38.4"
+        android:scaleX="1.32"
+        android:scaleY="1.32">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M6.62,10.79c1.44,2.83 3.76,5.14 6.59,6.59l2.2,-2.2c0.27,-0.27 0.67,-0.36 1.02,-0.24 1.12,0.37 2.33,0.57 3.57,0.57 0.55,0 1,0.45 1,1V20c0,0.55 -0.45,1 -1,1 -9.39,0 -17,-7.61 -17,-17 0,-0.55 0.45,-1 1,-1h3.5c0.55,0 1,0.45 1,1 0,1.25 0.2,2.45 0.57,3.57 0.11,0.35 0.03,0.74 -0.25,1.02l-2.2,2.2z" />
+    </group>
 </vector>

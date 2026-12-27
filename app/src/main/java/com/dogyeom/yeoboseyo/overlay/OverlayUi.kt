@@ -11,19 +11,35 @@ import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.animation.LinearInterpolator
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.ColorMath
 import kotlin.math.sin
 
-/** 오버레이 화면 공통 색. */
+/** 오버레이 화면 공통 색. 포인트 색은 사용자가 고른 테마 컬러(기본 #1F2937). */
 object OverlayColors {
-    val Green = Color.parseColor("#22C55E")
-    val GreenSoft = Color.parseColor("#86EFAC")
     val CapsuleBg = Color.parseColor("#F21C2127")
     val ChipBg = Color.WHITE
     val ChipText = Color.parseColor("#1F2937")
     val TextMain = Color.parseColor("#F8FAFC")
     val TextDim = Color.parseColor("#9CA3AF")
     val ButtonDark = Color.parseColor("#334155")
-    val GreenInk = Color.parseColor("#0B1F12")
+    val White60 = Color.parseColor("#66FFFFFF")
+    val White30 = Color.parseColor("#4DFFFFFF")
+    val White20 = Color.parseColor("#33FFFFFF")
+    val CloseText = Color.parseColor("#CBD5E1")
+    val ErrorText = Color.parseColor("#FCA5A5")
+    val OthersIcon = Color.parseColor("#64748B")
+
+    fun accent(hex: String?): Int =
+        ColorMath.hexToArgb(hex) ?: ColorMath.hexToArgb("#1F2937")!!
+
+    /** 짙은 캡슐 위 글자·파형용 포인트 색. */
+    fun accentOnDark(hex: String?): Int = ColorMath.onDark(accent(hex))
+
+    /** 포인트 버튼 위 글자색(밝은 포인트 색이면 진한 글자). */
+    fun onAccent(hex: String?): Int = ColorMath.onAccent(accent(hex))
+
+    /** 흰색 칩·밝은 배경 위 아이콘 틴트용(밝은 포인트 색이면 어둡게 눌러 가독성 확보). */
+    fun accentInk(hex: String?): Int = ColorMath.ink(accent(hex))
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -45,11 +61,11 @@ fun ringCircleBg(fill: Int, ringColor: Int, ringWidthPx: Int): GradientDrawable 
         setStroke(ringWidthPx, ringColor)
     }
 
-/** 실시간 음성 파형(5개 막대). 듣는 중일 때만 움직인다. */
+/** 실시간 음성 파형(5개 막대). 듣는 중일 때만 움직이고, 색은 현재 테마 포인트 색이다. */
 class WaveformView(context: Context) : View(context) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = OverlayColors.Green
+        color = Color.parseColor("#1F2937")
         strokeCap = Paint.Cap.ROUND
         style = Paint.Style.STROKE
     }
@@ -75,6 +91,13 @@ class WaveformView(context: Context) : View(context) {
             animator.cancel()
             invalidate()
         }
+    }
+
+    /** 현재 테마 포인트 색(짙은 캡슐 위에서 보이는 색)으로 바꾼다. */
+    fun setAccentColor(color: Int) {
+        if (paint.color == color) return
+        paint.color = color
+        invalidate()
     }
 
     /** onRmsChanged 로 들어오는 dB(대략 -2~10)를 0.15~1 높이로 바꾼다. */

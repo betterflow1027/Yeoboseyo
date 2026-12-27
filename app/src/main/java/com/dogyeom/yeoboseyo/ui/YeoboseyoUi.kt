@@ -5,19 +5,26 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -29,6 +36,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -36,7 +45,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -45,8 +53,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,29 +65,51 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.ColorHistoryOps
+import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.HistoryEntry
+import com.dogyeom.yeoboseyo.core.Hsv
 import com.dogyeom.yeoboseyo.core.MruOps
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
+import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppRepository
 import com.dogyeom.yeoboseyo.overlay.AppInfoLoader
 import com.dogyeom.yeoboseyo.overlay.FloatingBubbleService
@@ -96,6 +128,7 @@ fun YeoboseyoScreen(
     onPermissionClick: (PermKind) -> Unit
 ) {
     val context = LocalContext.current
+    val accent = LocalYeoAccent.current
     val settings = AppRepository.settings.value
     val recent = AppRepository.recent.value
     val history = AppRepository.history.value
@@ -132,14 +165,14 @@ fun YeoboseyoScreen(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(YeoColors.Green),
+                    .background(accent.base),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_stat_mic),
+                    painter = painterResource(R.drawable.ic_brand_symbol),
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    tint = accent.onBase,
+                    modifier = Modifier.size(28.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -181,23 +214,16 @@ fun YeoboseyoScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (bubbleOn) "켜짐 · 어느 화면에서나 초록 버블을 누르세요"
+                            text = if (bubbleOn) "켜짐 · 어느 화면에서나 포인트 색 버블을 누르세요"
                             else "다른 앱 위에 뜨는 마이크 버블",
                             fontSize = 12.sp,
-                            color = if (bubbleOn) YeoColors.GreenDark else YeoColors.TextDim
+                            color = if (bubbleOn) accent.ink else YeoColors.TextDim
                         )
                     }
                     Switch(
                         checked = bubbleOn,
                         onCheckedChange = onToggleBubble,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = YeoColors.Green,
-                            checkedBorderColor = YeoColors.Green,
-                            uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = YeoColors.SwitchOff,
-                            uncheckedBorderColor = YeoColors.SwitchOff
-                        )
+                        colors = accentSwitchColors()
                     )
                 }
             }
@@ -328,14 +354,40 @@ private fun SectionCard(
 }
 
 @Composable
+private fun accentSwitchColors(): SwitchColors {
+    val accent = LocalYeoAccent.current
+    return SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = accent.base,
+        checkedBorderColor = accent.base,
+        uncheckedThumbColor = Color.White,
+        uncheckedTrackColor = YeoColors.SwitchOff,
+        uncheckedBorderColor = YeoColors.SwitchOff
+    )
+}
+
+@Composable
+private fun accentSliderColors(): SliderColors {
+    val accent = LocalYeoAccent.current
+    return SliderDefaults.colors(
+        thumbColor = accent.base,
+        activeTrackColor = accent.base,
+        inactiveTrackColor = YeoColors.SliderOff,
+        activeTickColor = Color.Transparent,
+        inactiveTickColor = Color.Transparent
+    )
+}
+
+@Composable
 private fun PermissionChip(
     label: String,
     granted: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bg = if (granted) YeoColors.GreenSoft else YeoColors.AmberSoft
-    val fg = if (granted) YeoColors.GreenDark else YeoColors.Amber
+    val accent = LocalYeoAccent.current
+    val bg = if (granted) accent.soft else YeoColors.AmberSoft
+    val fg = if (granted) accent.ink else YeoColors.Amber
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -370,6 +422,7 @@ private fun SegmentTab(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val accent = LocalYeoAccent.current
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
@@ -382,7 +435,7 @@ private fun SegmentTab(
             text = label,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) YeoColors.GreenDark else YeoColors.TextDim
+            color = if (selected) accent.ink else YeoColors.TextDim
         )
     }
 }
@@ -394,9 +447,96 @@ private fun SettingsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val accent = LocalYeoAccent.current
+    var showColorPicker by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier.verticalScroll(rememberScrollState())
     ) {
+        // ── 테마 컬러 (50색 표준 + 사용자 지정 컬러 피커) ──
+        SectionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showColorPicker = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(accent.base)
+                        .border(2.dp, Color.White, CircleShape)
+                        .border(1.dp, YeoColors.Outline, CircleShape)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "테마 컬러",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = YeoColors.TextMain
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        YeoboseyoPalette.labelFor(settings.accentColorHex),
+                        fontSize = 12.sp,
+                        color = YeoColors.TextDim
+                    )
+                }
+                Text(
+                    "변경",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent.ink
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // ── 공유 UI 방식 ──
+        SectionCard {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("공유 UI 방식", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    if (settings.shareUiMode == ShareUiMode.DIAL)
+                        "말이 끝나면 엄지 반경 안의 부채꼴 다이얼이 펼쳐져요 · 버블 길게 누르기로 대상 먼저 고르기"
+                    else "말이 끝나면 화면 아래 캡슐에 공유 칩 줄이 펼쳐져요",
+                    fontSize = 12.sp,
+                    color = YeoColors.TextDim,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(YeoColors.TabTrack)
+                        .padding(3.dp)
+                ) {
+                    SegmentTab(
+                        label = ShareUiMode.DIAL.label + " (기본)",
+                        selected = settings.shareUiMode == ShareUiMode.DIAL,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        AppRepository.updateSettings(context) { it.copy(shareUiMode = ShareUiMode.DIAL) }
+                    }
+                    SegmentTab(
+                        label = ShareUiMode.CAPSULE.label,
+                        selected = settings.shareUiMode == ShareUiMode.CAPSULE,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        AppRepository.updateSettings(context) { it.copy(shareUiMode = ShareUiMode.CAPSULE) }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         // ── 플로팅 버튼 모양 ──
         SectionCard {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -443,13 +583,13 @@ private fun SettingsTab(
                         "${settings.recentCount}개 표시",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = YeoColors.GreenDark
+                        color = accent.ink
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "공유 시트('기타')에서 앱을 고르면 최근 순서로 여기에 자동으로 쌓여요. 직접 등록할 필요 없어요.\n" +
-                        "공유 목록 맨 앞의 '${ShareRowOps.CLIPBOARD_LABEL}'는 항상 고정이고 이 개수에 포함되지 않아요.",
+                        "다이얼·공유 목록 맨 위의 '${ShareRowOps.CLIPBOARD_LABEL}'는 항상 고정이고 이 개수에 포함되지 않아요.",
                     fontSize = 12.sp,
                     color = YeoColors.TextDim,
                     lineHeight = 17.sp
@@ -461,7 +601,7 @@ private fun SettingsTab(
                     },
                     valueRange = MruOps.MIN_LIMIT.toFloat()..MruOps.MAX_LIMIT.toFloat(),
                     steps = MruOps.MAX_LIMIT - MruOps.MIN_LIMIT - 1,
-                    colors = greenSliderColors(),
+                    colors = accentSliderColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -484,7 +624,7 @@ private fun SettingsTab(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "아직 기억된 앱이 없어요\n캡슐의 '기타'로 공유해 보세요",
+                            "아직 기억된 앱이 없어요\n다이얼·캡슐의 '기타'로 공유해 보세요",
                             fontSize = 12.sp,
                             color = YeoColors.TextDim,
                             lineHeight = 18.sp
@@ -539,14 +679,7 @@ private fun SettingsTab(
                     onCheckedChange = { on ->
                         AppRepository.updateSettings(context) { it.copy(historyEnabled = on) }
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = YeoColors.Green,
-                        checkedBorderColor = YeoColors.Green,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = YeoColors.SwitchOff,
-                        uncheckedBorderColor = YeoColors.SwitchOff
-                    )
+                    colors = accentSwitchColors()
                 )
             }
         }
@@ -577,14 +710,7 @@ private fun SettingsTab(
                     onCheckedChange = { on ->
                         AppRepository.updateSettings(context) { it.copy(autoShareSheet = on) }
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = YeoColors.Green,
-                        checkedBorderColor = YeoColors.Green,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = YeoColors.SwitchOff,
-                        uncheckedBorderColor = YeoColors.SwitchOff
-                    )
+                    colors = accentSwitchColors()
                 )
             }
         }
@@ -596,25 +722,603 @@ private fun SettingsTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(YeoColors.GreenSoft)
+                .background(accent.soft)
                 .padding(16.dp)
         ) {
             Column {
-                Text("이렇게 써요", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YeoColors.GreenDark)
+                Text("이렇게 써요", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent.ink)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "1. 다른 화면에서 초록색 마이크 버블을 한 번 누르세요\n" +
-                        "2. 말이 끝나면 자동으로 멈추고, 캡슐 위에서 보낼 곳을 고르세요\n" +
-                        "3. '${ShareRowOps.CLIPBOARD_LABEL}'를 누르면 복사, 최근 앱을 누르면 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
-                        "4. 버블은 끌어서 옮기고, 가장자리에 붙으며 마지막 위치를 기억해요\n" +
-                        "5. 설정에서 '인식 끝나면 기본 공유 시트 바로 열기'를 켜면 말이 끝나자마자 공유 시트가 열려요",
+                    "1. 다른 화면에서 마이크 버블을 한 번 누르고 말하세요 — 1탭: 말하고 고르기\n" +
+                        "2. 말이 끝나면 엄지 반경 안의 부채꼴 다이얼이 펼쳐져요. 아이콘을 톡 누르거나 엄지로 밀었다 떼면 바로 복사·전송\n" +
+                        "3. 버블을 길게 누르면 다이얼이 먼저 떠요 — 길게 누르기: 고르고 바로 말하기(고른 곳으로 끝나자마자 전송)\n" +
+                        "4. '${ShareRowOps.CLIPBOARD_LABEL}'는 복사, 최근 앱은 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
+                        "5. 공유 UI 방식을 '${ShareUiMode.CAPSULE.label}'로 바꾸면 말이 끝난 뒤 화면 아래 칩 줄에서 골라요\n" +
+                        "6. 버블은 끌어서 옮기고 가장자리에 붙으며 마지막 위치를 기억해요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요",
                     fontSize = 12.sp,
-                    color = Color(0xFF166534),
+                    color = accent.ink,
                     lineHeight = 19.sp
                 )
             }
         }
         Spacer(Modifier.height(20.dp))
+    }
+
+    if (showColorPicker) {
+        ColorPickerDialog(
+            initialHex = settings.accentColorHex,
+            recentColors = settings.recentColorHexes,
+            onDismiss = { showColorPicker = false },
+            onConfirm = { hex ->
+                AppRepository.updateSettings(context) { s ->
+                    s.copy(
+                        accentColorHex = hex,
+                        recentColorHexes = ColorHistoryOps.touch(s.recentColorHexes, hex)
+                    )
+                }
+                showColorPicker = false
+            }
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// One UI 스타일 2탭 컬러 피커 (표준 50색 / 사용자 지정 2D 스펙트럼 + 밝기)
+// ─────────────────────────────────────────────────────────────
+
+private fun hexArgb(hex: String): Int =
+    ColorMath.hexToArgb(hex) ?: ColorMath.hexToArgb(YeoboseyoPalette.DEFAULT_HEX)!!
+
+@Composable
+private fun ColorPickerDialog(
+    initialHex: String,
+    recentColors: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val accent = LocalYeoAccent.current
+    val cfg = LocalConfiguration.current
+    val startHex = remember(initialHex) { ColorMath.normalizeHex(initialHex) ?: YeoboseyoPalette.DEFAULT_HEX }
+
+    var tab by remember { mutableIntStateOf(0) } // 0 = 표준, 1 = 사용자 지정
+    val startRgb = remember(startHex) { ColorMath.hexToRgb(startHex)!! }
+    var candidate by remember { mutableStateOf(startHex) }
+    var hsv by remember { mutableStateOf(ColorMath.hexToHsv(startHex)) }
+    var hexInput by remember { mutableStateOf(startHex) }
+    var rInput by remember { mutableStateOf(startRgb.r.toString()) }
+    var gInput by remember { mutableStateOf(startRgb.g.toString()) }
+    var bInput by remember { mutableStateOf(startRgb.b.toString()) }
+    val recent = remember(recentColors) { ColorHistoryOps.sanitize(recentColors) }
+
+    fun refreshRgbTexts(hex: String) {
+        val rgb = ColorMath.hexToRgb(hex) ?: return
+        rInput = rgb.r.toString()
+        gInput = rgb.g.toString()
+        bInput = rgb.b.toString()
+    }
+
+    fun applyHex(hex: String, syncHexField: Boolean = true) {
+        val n = ColorMath.normalizeHex(hex) ?: return
+        candidate = n
+        hsv = ColorMath.hexToHsv(n)
+        if (syncHexField) hexInput = n
+        refreshRgbTexts(n)
+    }
+
+    fun applyHsv(newHsv: Hsv) {
+        val h = ((newHsv.h % 360f) + 360f) % 360f
+        val s = newHsv.s.coerceIn(0f, 1f)
+        val v = newHsv.v.coerceIn(0f, 1f)
+        hsv = Hsv(h, s, v)
+        val rgb = ColorMath.hsvToRgb(h, s, v)
+        val hex = ColorMath.rgbToHex(rgb.r, rgb.g, rgb.b)
+        candidate = hex
+        hexInput = hex
+        rInput = rgb.r.toString()
+        gInput = rgb.g.toString()
+        bInput = rgb.b.toString()
+    }
+
+    /** 직접 편집한 R·G·B 가 모두 0~255 이면 색을 갱신한다(편집 중인 입력칸은 그대로 둔다). */
+    fun commitRgbInputs() {
+        val rr = rInput.toIntOrNull() ?: return
+        val gg = gInput.toIntOrNull() ?: return
+        val bb = bInput.toIntOrNull() ?: return
+        if (rr !in 0..255 || gg !in 0..255 || bb !in 0..255) return
+        val hex = ColorMath.rgbToHex(rr, gg, bb)
+        candidate = hex
+        hsv = ColorMath.rgbToHsv(rr, gg, bb)
+        hexInput = hex
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (cfg.screenHeightDp - 48).dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 18.dp)
+            ) {
+                // ── 탭: 표준 / 사용자 지정 ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFFF3F4F6))
+                        .padding(4.dp)
+                ) {
+                    PickerTab(label = "표준", selected = tab == 0, modifier = Modifier.weight(1f)) { tab = 0 }
+                    PickerTab(label = "사용자 지정", selected = tab == 1, modifier = Modifier.weight(1f)) { tab = 1 }
+                }
+
+                // ── 가운데 내용(스크롤 가능) ──
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 14.dp)
+                ) {
+                    if (tab == 0) {
+                        StandardPaletteGrid(
+                            candidate = candidate,
+                            onPick = { hex -> applyHex(hex) }
+                        )
+                    } else {
+                        CustomColorPane(
+                            hsv = hsv,
+                            candidate = candidate,
+                            onHsvChange = { applyHsv(it) }
+                        )
+                    }
+                }
+
+                // ── 공통 하단: 이전|새 색 · HEX · RGB ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .size(width = 52.dp, height = 38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, YeoColors.Outline, RoundedCornerShape(10.dp))
+                    ) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(hexArgb(startHex)))
+                        )
+                        Box(
+                            Modifier
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(Color.White)
+                        )
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(hexArgb(candidate)))
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    PickerField(
+                        label = "색상 코드",
+                        value = hexInput,
+                        modifier = Modifier.weight(1f),
+                        numeric = false
+                    ) { raw ->
+                        val cleaned = raw.trim().take(7)
+                        hexInput = cleaned
+                        ColorMath.normalizeHex(cleaned)?.let { n ->
+                            if (n != candidate) applyHex(n, syncHexField = false)
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    PickerField(
+                        label = "빨간색",
+                        value = rInput,
+                        modifier = Modifier.width(42.dp),
+                        numeric = true
+                    ) { raw ->
+                        rInput = raw.filter { it.isDigit() }.take(3)
+                        commitRgbInputs()
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    PickerField(
+                        label = "녹색",
+                        value = gInput,
+                        modifier = Modifier.width(42.dp),
+                        numeric = true
+                    ) { raw ->
+                        gInput = raw.filter { it.isDigit() }.take(3)
+                        commitRgbInputs()
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    PickerField(
+                        label = "파란색",
+                        value = bInput,
+                        modifier = Modifier.width(42.dp),
+                        numeric = true
+                    ) { raw ->
+                        bInput = raw.filter { it.isDigit() }.take(3)
+                        commitRgbInputs()
+                    }
+                }
+
+                // ── 최근에 사용한 색상 ──
+                Text(
+                    "최근에 사용한 색상",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YeoColors.TextDim,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (i in 0 until ColorHistoryOps.MAX) {
+                        val hex = recent.getOrNull(i)
+                        if (hex != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hexArgb(hex)))
+                                    .border(
+                                        if (candidate == hex) 2.5.dp else 1.dp,
+                                        if (candidate == hex) accent.base else YeoColors.Outline,
+                                        CircleShape
+                                    )
+                                    .clickable { applyHex(hex) }
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F3F5))
+                                    .border(1.dp, YeoColors.Outline, CircleShape)
+                            )
+                        }
+                    }
+                }
+
+                // ── 취소 | 완료 ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("취소", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    }
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(YeoColors.Outline)
+                    )
+                    TextButton(
+                        onClick = { onConfirm(candidate) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("완료", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent.ink)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerTab(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (selected) Color(0xFFE1E4E8) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 15.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) YeoColors.TextMain else YeoColors.TextDim
+        )
+    }
+}
+
+@Composable
+private fun PickerField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    numeric: Boolean,
+    onValueChange: (String) -> Unit
+) {
+    val accent = LocalYeoAccent.current
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = YeoColors.TextFaint,
+            maxLines = 1,
+            overflow = TextOverflow.Clip
+        )
+        Spacer(Modifier.height(2.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YeoColors.TextMain
+            ),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Ascii,
+                imeAction = ImeAction.Done
+            ),
+            cursorBrush = SolidColor(accent.base),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(YeoColors.Outline)
+        )
+    }
+}
+
+@Composable
+private fun StandardPaletteGrid(
+    candidate: String,
+    onPick: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (row in 0 until YeoboseyoPalette.SIZE / 5) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (col in 0 until 5) {
+                    val c = YeoboseyoPalette.colors[row * 5 + col]
+                    PaletteSwatch(
+                        color = c,
+                        selected = candidate == c.hex,
+                        modifier = Modifier.weight(1f)
+                    ) { onPick(c.hex) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaletteSwatch(
+    color: com.dogyeom.yeoboseyo.core.PaletteColor,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val accent = LocalYeoAccent.current
+    val shape = RoundedCornerShape(12.dp)
+    val outer = modifier
+        .aspectRatio(1.08f)
+        .then(
+            if (selected) Modifier.border(2.5.dp, accent.base, shape).padding(3.dp)
+            else Modifier
+        )
+        .clip(shape)
+        .background(Color(color.argb))
+        .clickable(onClick = onClick)
+    Box(modifier = outer) {
+        Text(
+            text = color.number.toString(),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(color.numberInk),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 5.dp, top = 3.dp)
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(17.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "선택됨",
+                    tint = accent.base,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomColorPane(
+    hsv: Hsv,
+    candidate: String,
+    onHsvChange: (Hsv) -> Unit
+) {
+    val density = LocalDensity.current
+    val pointerPx = with(density) { 26.dp.toPx() }
+    var spectrumSize by remember { mutableStateOf(IntSize.Zero) }
+    var sliderWidth by remember { mutableIntStateOf(0) }
+    // pointerInput 람다는 한 번만 생성되므로 최신 hsv·콜백을 상태로 읽는다
+    val currentHsv by rememberUpdatedState(hsv)
+    val currentOnChange by rememberUpdatedState(onHsvChange)
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // ── 2D 스펙트럼(가로: 색상 Hue, 세로: 채도 Saturation — 위 연함/아래 진함) ──
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.04f)
+                .clip(RoundedCornerShape(14.dp))
+                .onSizeChanged { spectrumSize = it }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        if (w > 0f && h > 0f) {
+                            currentOnChange(
+                                Hsv(
+                                    h = (off.x / w).coerceIn(0f, 0.9999f) * 360f,
+                                    s = (off.y / h).coerceIn(0f, 1f),
+                                    v = currentHsv.v
+                                )
+                            )
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        if (w > 0f && h > 0f) {
+                            currentOnChange(
+                                Hsv(
+                                    h = (change.position.x / w).coerceIn(0f, 0.9999f) * 360f,
+                                    s = (change.position.y / h).coerceIn(0f, 1f),
+                                    v = currentHsv.v
+                                )
+                            )
+                        }
+                    }
+                }
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val hueStops = (0..12).map { i ->
+                    val rgb = ColorMath.hsvToRgb((i * 30f) % 360f, 1f, 1f)
+                    Color(ColorMath.rgbToArgb(rgb.r, rgb.g, rgb.b))
+                }
+                drawRect(
+                    brush = Brush.horizontalGradient(colors = hueStops, startX = 0f, endX = w),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h)
+                )
+                // 위(채도 0 = 흰색) → 아래(채도 1 = 진한 색)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White, Color.White.copy(alpha = 0f)),
+                        startY = 0f,
+                        endY = h
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h)
+                )
+            }
+            if (spectrumSize.width > 0 && spectrumSize.height > 0) {
+                val px = (hsv.h / 360f * spectrumSize.width)
+                val py = (hsv.s * spectrumSize.height)
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((px - pointerPx / 2f).roundToInt(), (py - pointerPx / 2f).roundToInt()) }
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(hexArgb(candidate)))
+                        .border(2.5.dp, Color.White, CircleShape)
+                )
+            }
+        }
+
+        // ── 밝기(Value) 슬라이더: 검정 → 현재 색 ──
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .onSizeChanged { sliderWidth = it.width }
+                    .pointerInput(Unit) {
+                        detectTapGestures { off ->
+                            if (sliderWidth > 0) {
+                                currentOnChange(currentHsv.copy(v = (off.x / sliderWidth).coerceIn(0f, 1f)))
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            if (sliderWidth > 0) {
+                                currentOnChange(currentHsv.copy(v = (change.position.x / sliderWidth).coerceIn(0f, 1f)))
+                            }
+                        }
+                    }
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val trackH = 22.dp.toPx()
+                    val cy = h / 2f
+                    val top = cy - trackH / 2f
+                    val fullRgb = ColorMath.hsvToRgb(hsv.h, hsv.s, 1f)
+                    val endColor = Color(ColorMath.rgbToArgb(fullRgb.r, fullRgb.g, fullRgb.b))
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Black, endColor),
+                            startX = 0f,
+                            endX = w
+                        ),
+                        topLeft = Offset(0f, top),
+                        size = Size(w, trackH),
+                        cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                    )
+                    val thumbX = (hsv.v.coerceIn(0f, 1f) * w).coerceIn(11.dp.toPx(), (w - 11.dp.toPx()).coerceAtLeast(0f))
+                    drawCircle(Color(0x33000000), radius = 12.dp.toPx(), center = Offset(thumbX, cy + 1.dp.toPx()))
+                    drawCircle(Color.White, radius = 11.dp.toPx(), center = Offset(thumbX, cy))
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "${(hsv.v * 100f).roundToInt()}%",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YeoColors.TextMain,
+                modifier = Modifier.width(44.dp)
+            )
+        }
     }
 }
 
@@ -627,30 +1331,22 @@ private fun SliderRow(
     steps: Int,
     onChange: (Float) -> Unit
 ) {
+    val accent = LocalYeoAccent.current
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 14.sp, color = YeoColors.TextMain, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text(valueLabel, fontSize = 13.sp, color = YeoColors.GreenDark, fontWeight = FontWeight.SemiBold)
+            Text(valueLabel, fontSize = 13.sp, color = accent.ink, fontWeight = FontWeight.SemiBold)
         }
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
             steps = steps,
-            colors = greenSliderColors(),
+            colors = accentSliderColors(),
             modifier = Modifier.fillMaxWidth()
         )
     }
 }
-
-@Composable
-private fun greenSliderColors() = SliderDefaults.colors(
-    thumbColor = YeoColors.Green,
-    activeTrackColor = YeoColors.Green,
-    inactiveTrackColor = Color(0xFFDCE5DF),
-    activeTickColor = Color.Transparent,
-    inactiveTickColor = Color.Transparent
-)
 
 @Composable
 private fun AppIcon(target: AppTarget, size: Dp, modifier: Modifier = Modifier) {
@@ -689,6 +1385,7 @@ private fun AppIcon(target: AppTarget, size: Dp, modifier: Modifier = Modifier) 
 @Composable
 private fun RecentAppRow(target: AppTarget, rank: Int, shown: Boolean) {
     val context = LocalContext.current
+    val accent = LocalYeoAccent.current
     val label = remember(target.flatten()) { AppInfoLoader.load(context, target).label }
     Row(
         modifier = Modifier
@@ -710,7 +1407,7 @@ private fun RecentAppRow(target: AppTarget, rank: Int, shown: Boolean) {
         Text(
             text = if (shown) "${rank}순위" else "목록에서 숨김",
             fontSize = 11.sp,
-            color = if (shown) YeoColors.GreenDark else YeoColors.TextFaint
+            color = if (shown) accent.ink else YeoColors.TextFaint
         )
     }
 }
@@ -831,6 +1528,7 @@ private fun HistoryCard(
 
 @Composable
 private fun HistoryAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val accent = LocalYeoAccent.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -839,9 +1537,9 @@ private fun HistoryAction(icon: ImageVector, label: String, onClick: () -> Unit)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = YeoColors.GreenDark, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = null, tint = accent.ink, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.GreenDark)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent.ink)
     }
 }
 
@@ -853,7 +1551,8 @@ private fun ShareTargetDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    // 캡슐 공유 줄과 같은 순서: 클립보드(고정 첫 번째) → 최근 앱 → 기타(공유 시트)
+    val accent = LocalYeoAccent.current
+    // 캡슐 공유 줄·다이얼과 같은 순서: 클립보드(고정 첫 번째) → 최근 앱 → 기타(공유 시트)
     val chips = ShareRowOps.chips(recent, recentCount)
     val hasApps = chips.any { it is ShareChip.App }
     AlertDialog(
@@ -871,10 +1570,10 @@ private fun ShareTargetDialog(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(CircleShape)
-                                        .background(YeoColors.GreenSoft),
+                                        .background(accent.soft),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = YeoColors.GreenDark, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = accent.ink, modifier = Modifier.size(15.dp))
                                 }
                             },
                             onClick = {
