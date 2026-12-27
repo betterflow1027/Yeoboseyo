@@ -196,7 +196,7 @@ class SettingsTest {
         assertEquals("#1F2937", s.accentColorHex)
         assertEquals(ShareUiMode.DIAL, s.shareUiMode)
         assertTrue(s.recentColorHexes.isEmpty())
-        assertEquals(11, SettingsCodec.FIELD_COUNT)
+        assertEquals(12, SettingsCodec.FIELD_COUNT)
         assertEquals(SettingsCodec.FIELD_COUNT, SettingsCodec.encode(s).split('|').size)
     }
 

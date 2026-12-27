@@ -78,7 +78,9 @@ data class AppSettings(
     /** 1.1.0 공유 UI 방식 — 한 손 부채꼴 다이얼(기본) 또는 하단 캡슐. */
     val shareUiMode: ShareUiMode = ShareUiMode.DIAL,
     /** 1.1.0 컬러 피커 '최근에 사용한 색상'(최신순 최대 5개). */
-    val recentColorHexes: List<String> = emptyList()
+    val recentColorHexes: List<String> = emptyList(),
+    /** 1.2.0 버블을 5초 동안 꾹 누르면 앱 설정 화면을 연다(기본 ON). */
+    val longPressSettingsEnabled: Boolean = true
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
@@ -97,8 +99,8 @@ data class AppSettings(
 }
 
 object SettingsCodec {
-    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: accentColorHex·shareUiMode·recentColorHexes 3개 추가). */
-    const val FIELD_COUNT = 11
+    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: +3필드 = 11 → 1.2.0: longPressSettingsEnabled 추가 = 12). */
+    const val FIELD_COUNT = 12
 
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
@@ -110,7 +112,8 @@ object SettingsCodec {
             if (v.autoShareSheet) 1 else 0,
             v.accentColorHex,
             v.shareUiMode.token,
-            v.recentColorHexes.joinToString(",")
+            v.recentColorHexes.joinToString(","),
+            if (v.longPressSettingsEnabled) 1 else 0
         ).joinToString("|")
     }
 
@@ -134,7 +137,9 @@ object SettingsCodec {
             shareUiMode = ShareUiMode.fromToken(p.getOrNull(9)),
             recentColorHexes = ColorHistoryOps.sanitize(
                 p.getOrNull(10)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-            )
+            ),
+            // v1.1.1 이하 저장값(11필드)에는 이 필드가 없음 → 기본 ON(true)으로 안전 복원
+            longPressSettingsEnabled = (p.getOrNull(11)?.toIntOrNull() ?: 1) != 0
         ).sanitized()
     }
 }
@@ -191,6 +196,39 @@ object HistoryCodec {
 
 /** 플로팅 버블 위치 계산(가장자리 스냅·기본 위치). */
 object BubbleGeometry {
+    /** 손을 뗄 때 이 속도(px/s) 이상으로 던지면 버블이 날아가는 방향의 벽으로 붙는다. */
+    const val FLING_VELOCITY_PX_S = 700f
+
+    /**
+     * 손을 뗀 위치와 속도로 붙을 벽을 고른다.
+     *  - 던진 속도가 기준 이상이면 속도 방향의 벽(반대편 벽 스냅), 아니면 가까운 벽.
+     */
+    fun targetWallForRelease(centerX: Float, velocityX: Float, screenW: Int, flingThresholdPxS: Float = FLING_VELOCITY_PX_S): DockWall {
+        if (kotlin.math.abs(velocityX) >= flingThresholdPxS) {
+            return if (velocityX > 0f) DockWall.RIGHT else DockWall.LEFT
+        }
+        return if (centerX < screenW / 2f) DockWall.LEFT else DockWall.RIGHT
+    }
+
+    /** 고른 [wall] 로 버블을 붙인 좌상단 좌표를 계산한다([snap] 과 같은 세로 보정). */
+    fun snapToWall(
+        x: Int,
+        y: Int,
+        size: Int,
+        screenW: Int,
+        screenH: Int,
+        edgeMargin: Int,
+        topMargin: Int,
+        bottomReserved: Int,
+        wall: DockWall
+    ): Pair<Int, Int> {
+        val maxX = (screenW - size - edgeMargin).coerceAtLeast(edgeMargin)
+        val maxY = (screenH - size - bottomReserved).coerceAtLeast(topMargin)
+        val snappedX = if (wall == DockWall.LEFT) edgeMargin else maxX
+        val clampedY = y.coerceIn(topMargin, maxY)
+        return snappedX to clampedY
+    }
+
     /**
      * 드래그가 끝난 버블을 가까운 좌우 가장자리로 붙이고, 세로는 화면 안(topMargin~바닥 예약)으로 가둔다.
      * @return (x, y) — 버블 좌상단 픽셀

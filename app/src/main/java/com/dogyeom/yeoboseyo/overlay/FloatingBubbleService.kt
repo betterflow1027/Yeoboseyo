@@ -30,6 +30,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -42,6 +43,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.dogyeom.yeoboseyo.MainActivity
 import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
@@ -49,21 +51,33 @@ import com.dogyeom.yeoboseyo.core.BubbleGeometry
 import com.dogyeom.yeoboseyo.core.ClipboardAction
 import com.dogyeom.yeoboseyo.core.ClipboardSink
 import com.dogyeom.yeoboseyo.core.ColorMath
+import com.dogyeom.yeoboseyo.core.DockWall
+import com.dogyeom.yeoboseyo.core.HoldSettingsSpec
+import com.dogyeom.yeoboseyo.core.HoldToSettingsGesture
+import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import com.dogyeom.yeoboseyo.core.RadialDialGeometry
 import com.dogyeom.yeoboseyo.core.RecognizerText
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.SquashStretch
+import com.dogyeom.yeoboseyo.core.WallSnapMotion
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppPrefs
 import com.dogyeom.yeoboseyo.data.AppRepository
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 다른 앱 위에 뜨는 포인트 컬러 마이크 버블(FGS)과, 버블을 누르면 열리는
  * 슬림 인식 캡슐(실시간 STT) · 초컴팩트 한 손 부채꼴 다이얼(기본 공유 UI) · 하단 캡슐 공유 칩을 담당한다.
  *  - 1탭: 말하고(STT) → 끝나면 부채꼴 다이얼(또는 설정에 따라 하단 캡슐)에서 클립보드·앱 선택.
  *  - 길게 누르기(약 400ms): 다이얼 먼저 → 대상 선택 → 바로 말하기(STT) → 인식 끝나면 그 대상으로 즉시 복사/공유.
+ *  - 5초 꾹 누르기(기본 ON, 설정에서 끔): 1.0~5.0초 버블 테두리에 진행 링이 차오르고, 5.0초에 다이얼을 닫고
+ *    뚜렷한 진동과 함께 설정 화면을 연다. 드래그로 메타볼을 떼어내는 순간 취소된다.
+ *  - 버블은 쫀득한 메타볼: 벽에 붙으면 오목한 필렛으로 녹아 붙고, 끌어떼면 액체 다리가 늘다가 임계 거리에서 ‘톡’ 끊어진다.
+ *    실제 모양은 전체 화면 FLAG_NOT_TOUCHABLE 캔버스(BubbleMetaballView)가 그리고, 터치 타깃은 기존 버블 크기 창 그대로다.
  *  - 인식 완료 시 자동 복사하지 않는다 — '클립보드'를 골랐을 때만 복사하고 배지·토스트 없이 닫는다.
  *  - 음성 오디오 파일은 어디에도 저장하지 않는다. 변환된 글자만 히스토리에 남는다.
  */
@@ -78,7 +92,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val EDGE_MARGIN_DP = 10
         private const val TOP_MARGIN_DP = 56
         private const val BOTTOM_RESERVED_DP = 96
-        private const val LONG_PRESS_MS = 400L
+        private const val LONG_PRESS_MS = HoldSettingsSpec.LONG_PRESS_MS
+        /** 5초 꾹 누르기 진행 링·프레임 갱신 주기(약 60fps). */
+        private const val FRAME_MS = 16L
+        /** 벽 착지 후 필렛이 차오르는 시간(초). */
+        private const val FILLET_RAMP_SEC = 0.12f
 
         @Volatile
         var isRunning: Boolean = false
@@ -96,9 +114,59 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var prefsSp: SharedPreferences? = null
 
     // ── 버블 ────────────────────────────────────────────────
+    /** 터치 타깃(기존 버블 크기 창). 배경·아이콘은 그리지 않는다 — 모양은 [metaballView] 가 그린다. */
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleSizePx = 0
+
+    // ── 메타볼 캔버스 오버레이(전체 화면 · FLAG_NOT_TOUCHABLE) ──
+    private var metaballView: BubbleMetaballView? = null
+    private var metaballParams: WindowManager.LayoutParams? = null
+    /** 버블이 붙어 있는(또는 끌어떼기 시작한) 벽. */
+    private var dockWall: DockWall = DockWall.RIGHT
+    /** 벽에 붙어 필렛/다리를 그리는 중인지. false = 자유 원(떼어낸 뒤·스냅 이동 중). */
+    private var attachedToWall: Boolean = true
+    /** 액체 다리 늘어남 0~1. */
+    private var bridgeStretch: Float = 0f
+    /** 필렛/다리 표시 정도 0~1(착지 때 차오른다). */
+    private var filamentFillet: Float = 1f
+
+    // ── 물리(스쿼시/스트레치 · 벽 스냅) ──────────────────────
+    private val squash = SquashStretch()
+    private val wallSnap = WallSnapMotion()
+    private var snapFillet: Float = 0f
+    private var frameScheduled = false
+    private var lastFrameAt = 0L
+
+    // ── 5초 꾹 누르기 → 설정 ────────────────────────────────
+    private val holdGesture = HoldToSettingsGesture()
+    /** 5초 동작이 실행됨 — 그 손가락의 남은 UP/MOVE 를 삼킨다. */
+    private var holdTriggered = false
+
+    private val frameRunnable = object : Runnable {
+        override fun run() {
+            frameScheduled = false
+            stepFrame()
+        }
+    }
+
+    private val holdTicker = object : Runnable {
+        override fun run() {
+            if (stopping) return
+            if (!holdGesture.isHolding) {
+                metaballView?.setHoldProgress(0f)
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            metaballView?.setHoldProgress(holdGesture.progress(now))
+            if (holdGesture.shouldTrigger(now)) {
+                holdGesture.consumeTrigger()
+                triggerHoldSettings()
+                return
+            }
+            main.postDelayed(this, FRAME_MS)
+        }
+    }
 
     // ── 캡슐 ────────────────────────────────────────────────
     private var capsuleRoot: LinearLayout? = null
@@ -208,6 +276,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
     override fun onDestroy() {
         stopping = true
         isRunning = false
+        main.removeCallbacks(frameRunnable)
+        main.removeCallbacks(holdTicker)
+        frameScheduled = false
         prefsSp?.unregisterOnSharedPreferenceChangeListener(prefListener)
         stopRecognition(cancel = true)
         recognizer?.destroy()
@@ -259,6 +330,14 @@ class FloatingBubbleService : Service(), RecognitionListener {
         lp.x = snapped.first
         lp.y = snapped.second
         if (view.isAttachedToWindow) wm.updateViewLayout(view, lp)
+        // 메타볼 상태도 새 화면 크기·벽에 맞춘다(도킹 상태로)
+        wallSnap.cancel()
+        attachedToWall = true
+        bridgeStretch = 0f
+        filamentFillet = 1f
+        squash.reset()
+        dockWall = MetaballGeometry.wallFor(lp.x + lp.width / 2f, sw.toFloat())
+        syncMetaballGeometry()
         val cParams = capsuleParams
         val cRoot = capsuleRoot
         if (cParams != null && cRoot != null) {
@@ -274,29 +353,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
     }
 
-    // ── 버블 ────────────────────────────────────────────────
+    // ── 버블 (쫀득한 메타볼 + 터치 타깃 분리) ───────────────
 
     private fun addBubble() {
         val s = AppRepository.settings.value
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
         bubbleSizePx = sizePx
-        val accent = accentArgb()
 
+        // 터치 타깃: 기존 버블과 같은 크기의 투명한 창 — 1탭/길게/5초/드래그 판정만 맡는다.
+        // (배경·아이콘은 여기서 그리지 않는다. 모양은 아래 전체 화면 비터치 캔버스가 그린다.)
         val view = FrameLayout(this).apply {
-            background = ringCircleBg(accent, OverlayColors.White60, dp(2))
             contentDescription = "여보세요 음성 인식"
             isClickable = true
             isFocusable = true
         }
-        val iconSize = (sizePx * 0.52f).toInt()
-        view.addView(
-            ImageView(this).apply {
-                setImageResource(R.drawable.ic_stat_mic)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setColorFilter(ColorMath.onAccent(accent))
-            },
-            FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
-        )
 
         val (sw, sh) = screenSize()
         val edge = dp(EDGE_MARGIN_DP)
@@ -319,15 +389,85 @@ class FloatingBubbleService : Service(), RecognitionListener {
             y = pos.second
         }
         attachBubbleTouch(view, lp)
-        view.alpha = s.bubbleAlphaPct / 100f
         wm.addView(view, lp)
         bubbleView = view
         bubbleParams = lp
+
+        // 도킹 상태 초기화 — 저장된 위치는 항상 가장자리에 붙어 있다
+        dockWall = MetaballGeometry.wallFor(lp.x + sizePx / 2f, sw.toFloat())
+        attachedToWall = true
+        bridgeStretch = 0f
+        filamentFillet = 1f
+        squash.reset()
+        wallSnap.cancel()
+
+        // 실제 모양(본체·아이콘·필렛·다리·진행 링)은 전체 화면 비터치 캔버스가 그린다
+        addMetaballView()
+        syncMetaballStyle()
+        syncMetaballGeometry()
+    }
+
+    /** 전체 화면 FLAG_NOT_TOUCHABLE 캔버스 — 터치는 아래의 터치 타깃 창으로 그대로 통과한다. */
+    private fun addMetaballView() {
+        if (metaballView != null) return
+        val v = BubbleMetaballView(this)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        runCatching { wm.addView(v, params) }.onFailure { return }
+        metaballView = v
+        metaballParams = params
+    }
+
+    private fun removeMetaballWindow() {
+        val v = metaballView ?: return
+        metaballView = null
+        metaballParams = null
+        if (v.isAttachedToWindow) runCatching { wm.removeView(v) }
+    }
+
+    /** 다이얼이 열릴 때: 진행 링이 다이얼 스크림에 가리지 않도록 메타볼 캔버스를 다이얼 위로 올리고 본체는 숨긴다. */
+    private fun raiseMetaballAboveDial() {
+        val v = metaballView ?: return
+        val p = metaballParams ?: return
+        if (!v.isAttachedToWindow) return
+        runCatching {
+            wm.removeView(v)
+            wm.addView(v, p)
+        }
+        v.setDialOverlay(true)
+    }
+
+    private fun syncMetaballStyle() {
+        val v = metaballView ?: return
+        val s = AppRepository.settings.value
+        v.setBodyStyle(accentArgb(), s.bubbleAlphaPct / 100f, bubbleSizePx / 2f)
+    }
+
+    /** 서비스 상태(중심·벽·필렛·다리·스쿼시)를 캔버스에 반영한다. */
+    private fun syncMetaballGeometry() {
+        val v = metaballView ?: return
+        val lp = bubbleParams ?: return
+        val (sw, _) = screenSize()
+        v.screenW = sw.toFloat()
+        v.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+        v.setDock(dockWall, attachedToWall, dp(EDGE_MARGIN_DP).toFloat(), bridgeStretch, filamentFillet)
+        v.setSquash(squash.scaleX, squash.scaleY)
     }
 
     private fun attachBubbleTouch(view: View, lp: WindowManager.LayoutParams) {
         val slop = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, HoldSettingsSpec.DRAG_SLOP_DP, resources.displayMetrics
         )
         view.setOnTouchListener(object : View.OnTouchListener {
             private var downRawX = 0f
@@ -338,65 +478,267 @@ class FloatingBubbleService : Service(), RecognitionListener {
             private var downAt = 0L
             private var longPressed = false
             private var longPressRunnable: Runnable? = null
+            private var tracker: VelocityTracker? = null
 
             private fun cancelLongPress() {
                 longPressRunnable?.let { main.removeCallbacks(it) }
                 longPressRunnable = null
             }
 
+            private fun stopHoldFeedback() {
+                main.removeCallbacks(holdTicker)
+                metaballView?.setHoldProgress(0f)
+            }
+
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        // 스냅 이동 중에 누르면 그 자리에서 멈춘다
+                        if (wallSnap.active) {
+                            wallSnap.cancel()
+                            metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+                        }
                         downRawX = e.rawX
                         downRawY = e.rawY
                         startX = lp.x
                         startY = lp.y
                         moved = false
                         longPressed = false
+                        holdTriggered = false
                         downAt = SystemClock.uptimeMillis()
                         cancelLongPress()
-                        // 약 400ms 동안 손가락이 터치 슬롭 안에서 멈춰 있으면 길게 누르기
-                        val r = Runnable {
+                        stopHoldFeedback()
+
+                        // 손을 대는 순간의 벽·도킹 상태를 확정한다(벽에 닿아 있으면 필렛/다리로 이어진다)
+                        val (sw, _) = screenSize()
+                        val cx = lp.x + lp.width / 2f
+                        val r = lp.width / 2f
+                        dockWall = MetaballGeometry.wallFor(cx, sw.toFloat())
+                        val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
+                        attachedToWall = gap <= dp(EDGE_MARGIN_DP) + 1.5f
+                        bridgeStretch = 0f
+                        filamentFillet = if (attachedToWall) 1f else 0f
+                        squash.reset()
+                        syncMetaballGeometry()
+
+                        // 5초 꾹 누르기 상태머신 시작 — 설정 OFF면 진행 링·타이머가 아예 없다(0.4초 다이얼은 그대로)
+                        holdGesture.enabled = AppRepository.settings.value.longPressSettingsEnabled
+                        holdGesture.onDown(downAt)
+                        if (holdGesture.isHolding && holdGesture.enabled) main.postDelayed(holdTicker, FRAME_MS)
+
+                        // 약 0.4초 동안 손가락이 터치 슬롭 안에서 멈춰 있으면 길게 누르기(다이얼)
+                        val rp = Runnable {
                             longPressRunnable = null
-                            if (!moved && !longPressed && !stopping && dialView == null) {
+                            if (!moved && !longPressed && !stopping && dialView == null &&
+                                holdGesture.shouldOpenDial(SystemClock.uptimeMillis())
+                            ) {
                                 longPressed = true
                                 onBubbleLongPress()
                             }
                         }
-                        longPressRunnable = r
-                        main.postDelayed(r, LONG_PRESS_MS)
+                        longPressRunnable = rp
+                        main.postDelayed(rp, LONG_PRESS_MS)
+
+                        tracker?.recycle()
+                        tracker = VelocityTracker.obtain().also { it.addMovement(e) }
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        tracker?.addMovement(e)
                         val dx = e.rawX - downRawX
                         val dy = e.rawY - downRawY
-                        if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slop) {
+                        val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                        if (!moved && dist > slop) {
                             moved = true
                             cancelLongPress()
+                            // 드래그 시작 → 5초 꾹 누르기 타이머·진행 링 취소
+                            holdGesture.onMove(dist, slop.toFloat())
+                            stopHoldFeedback()
+                            if (longPressed) {
+                                // 0.4초에 열린 다이얼은 접고 버블을 끈다
+                                closeDial()
+                                longPressed = false
+                            }
                         }
                         if (moved) {
+                            if (holdTriggered) return true
                             val (sw, sh) = screenSize()
                             lp.x = (startX + dx.toInt()).coerceIn(0, (sw - lp.width).coerceAtLeast(0))
                             lp.y = (startY + dy.toInt()).coerceIn(0, (sh - lp.height).coerceAtLeast(0))
                             if (v.isAttachedToWindow) wm.updateViewLayout(v, lp)
+                            dragMetaball(sw, lp)
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        tracker?.addMovement(e)
                         cancelLongPress()
+                        stopHoldFeedback()
+                        val now = SystemClock.uptimeMillis()
+                        val canceled = e.actionMasked == MotionEvent.ACTION_CANCEL
+                        // 5.0초를 막 넘긴 직후에 손을 떼도 설정 화면이 열리게 한다
+                        val trigger = !canceled && holdGesture.shouldTrigger(now)
+                        holdGesture.onUp()
+                        val consumed = holdTriggered || trigger
+                        holdTriggered = false
+                        if (trigger) {
+                            holdGesture.consumeTrigger()
+                            triggerHoldSettings()
+                        }
+                        if (consumed) {
+                            tracker?.recycle()
+                            tracker = null
+                            return true
+                        }
                         if (longPressed) {
                             longPressed = false
                         } else if (moved) {
-                            snapBubbleAndSave()
-                        } else if (e.actionMasked == MotionEvent.ACTION_UP &&
-                            SystemClock.uptimeMillis() - downAt < 450
-                        ) {
+                            var vx = 0f
+                            var vy = 0f
+                            tracker?.let {
+                                it.computeCurrentVelocity(1000)
+                                vx = it.xVelocity
+                                vy = it.yVelocity
+                            }
+                            startWallSnap(lp, vx, vy)
+                        } else if (!canceled && now - downAt < 450) {
                             v.performClick()
                             onBubbleTap()
                         }
+                        tracker?.recycle()
+                        tracker = null
                     }
                 }
                 return true
             }
         })
+    }
+
+    /** 드래그 중 메타볼: 벽과 가까우면 액체 다리가 늘어나고, 임계 거리를 넘으면 '톡' 끊어진다. */
+    private fun dragMetaball(sw: Int, lp: WindowManager.LayoutParams) {
+        val cx = lp.x + lp.width / 2f
+        val cy = lp.y + lp.height / 2f
+        val r = lp.width / 2f
+        val dockGap = dp(EDGE_MARGIN_DP).toFloat()
+        if (attachedToWall) {
+            val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
+            if (MetaballGeometry.shouldSnapOff(gap, r)) {
+                // '톡' — 액체 다리가 임계 거리(반지름 × 2.4)를 넘어 끊어진다
+                attachedToWall = false
+                bridgeStretch = 0f
+                filamentFillet = 0f
+                squash.snapBack()
+                vibrateSnap()
+            } else {
+                bridgeStretch = MetaballGeometry.stretchProgress(gap.coerceAtLeast(dockGap), dockGap, r)
+                filamentFillet = 1f
+            }
+        }
+        val mv = metaballView ?: return
+        mv.setPosition(cx, cy)
+        mv.setDock(dockWall, attachedToWall, dockGap, bridgeStretch, filamentFillet)
+        ensureFrameLoop()
+    }
+
+    // ── 물리 프레임 루프 (벽 스냅 스프링 · 스쿼시/스트레치) ─────
+
+    private fun ensureFrameLoop() {
+        if (frameScheduled || stopping) return
+        if (!wallSnap.active && squash.isSettled) return
+        frameScheduled = true
+        lastFrameAt = SystemClock.uptimeMillis()
+        main.postDelayed(frameRunnable, FRAME_MS)
+    }
+
+    private fun stepFrame() {
+        if (stopping) return
+        val now = SystemClock.uptimeMillis()
+        val dt = ((now - lastFrameAt).coerceIn(1L, 40L)) / 1000f
+        lastFrameAt = now
+        squash.step(dt)
+        if (wallSnap.active) stepWallSnap(dt)
+        metaballView?.setSquash(squash.scaleX, squash.scaleY)
+        if ((wallSnap.active || !squash.isSettled) && !frameScheduled) {
+            frameScheduled = true
+            main.postDelayed(frameRunnable, FRAME_MS)
+        }
+    }
+
+    /** 손을 뗀 버블: 속도 방향/가까운 벽으로 스프링 스냅 — 벽에 닿으면 찌그러짐 + 필렛이 차오른다. */
+    private fun startWallSnap(lp: WindowManager.LayoutParams, vx: Float, vy: Float) {
+        val (sw, sh) = screenSize()
+        val size = lp.width
+        val cx = lp.x + size / 2f
+        val wall = BubbleGeometry.targetWallForRelease(cx, vx, sw)
+        val snapped = BubbleGeometry.snapToWall(
+            lp.x, lp.y, size, sw, sh,
+            dp(EDGE_MARGIN_DP), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP), wall
+        )
+        dockWall = wall
+        attachedToWall = false
+        bridgeStretch = 0f
+        filamentFillet = 0f
+        snapFillet = 0f
+        squash.reset()
+        wallSnap.start(lp.x.toFloat(), lp.y.toFloat(), vx, vy, snapped.first, snapped.second, wall)
+        syncMetaballGeometry()
+        ensureFrameLoop()
+    }
+
+    private fun stepWallSnap(dt: Float) {
+        val lp = bubbleParams ?: return
+        val (sw, sh) = screenSize()
+        val impact = wallSnap.step(dt, lp.width)
+        if (impact != null) {
+            // 벽에 닿는 순간: 가로 찌그러짐(스쿼시)·세로 늘어남 + 짧은 진동 + 필렛이 차오르기 시작
+            squash.impact(impact)
+            vibrateLight()
+        }
+        if (wallSnap.landed) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
+        val x = wallSnap.currentX.roundToInt().coerceIn(0, (sw - lp.width).coerceAtLeast(0))
+        val y = wallSnap.currentY.roundToInt().coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+        if (lp.x != x || lp.y != y) {
+            lp.x = x
+            lp.y = y
+            bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+        }
+        if (wallSnap.active) {
+            filamentFillet = snapFillet
+            metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+            metaballView?.setDock(dockWall, wallSnap.landed, dp(EDGE_MARGIN_DP).toFloat(), 0f, snapFillet)
+        } else {
+            finishWallSnap(lp)
+        }
+    }
+
+    private fun finishWallSnap(lp: WindowManager.LayoutParams) {
+        lp.x = wallSnap.targetX
+        lp.y = wallSnap.targetY
+        bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+        attachedToWall = true
+        bridgeStretch = 0f
+        filamentFillet = 1f
+        snapFillet = 1f
+        dockWall = wallSnap.wall
+        metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+        metaballView?.setDock(dockWall, true, dp(EDGE_MARGIN_DP).toFloat(), 0f, 1f)
+        AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
+    }
+
+    /** 5.0초 꾹 누르기 달성: 진행 링·다이얼을 닫고, 뚜렷한 진동과 함께 설정 화면(탭 0)을 연다. */
+    private fun triggerHoldSettings() {
+        holdTriggered = true
+        main.removeCallbacks(holdTicker)
+        metaballView?.setHoldProgress(0f)
+        if (dialView != null) closeDial()
+        vibrateStrong()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+            putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+        }
+        runCatching { startActivity(intent) }
     }
 
     /** 길게 누르기: 다이얼을 먼저 펼쳐 대상을 고르게 하고, 고르면 바로 음성 인식을 시작한다. */
@@ -405,20 +747,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
         if (capsuleRoot != null || state != CapsuleState.HIDDEN) closeCapsule()
         vibrateLight()
         openDial(DialMode.PRESELECT)
-    }
-
-    private fun snapBubbleAndSave() {
-        val lp = bubbleParams ?: return
-        val view = bubbleView ?: return
-        val (sw, sh) = screenSize()
-        val snapped = BubbleGeometry.snap(
-            lp.x, lp.y, lp.width, sw, sh,
-            dp(EDGE_MARGIN_DP), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
-        )
-        lp.x = snapped.first
-        lp.y = snapped.second
-        if (view.isAttachedToWindow) wm.updateViewLayout(view, lp)
-        AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
     }
 
     /** 설정 슬라이더(크기·투명도)와 테마 컬러를 실행 중인 버블·파형·다이얼에 바로 반영한다. */
@@ -430,20 +758,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val view = bubbleView ?: return
         val lp = bubbleParams ?: return
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
-        // 테마 컬러는 버블 배경·아이콘 틴트에 항상 반영한다
-        view.background = ringCircleBg(accent, OverlayColors.White60, dp(2))
-        ((view as? ViewGroup)?.getChildAt(0) as? ImageView)?.setColorFilter(ColorMath.onAccent(accent))
         if (sizePx != bubbleSizePx || lp.width != sizePx) {
             bubbleSizePx = sizePx
             lp.width = sizePx
             lp.height = sizePx
-            (view as? ViewGroup)?.getChildAt(0)?.let { icon ->
-                val iconSize = (sizePx * 0.52f).toInt()
-                val p = icon.layoutParams
-                p.width = iconSize
-                p.height = iconSize
-                icon.layoutParams = p
-            }
             val (sw, sh) = screenSize()
             val snapped = BubbleGeometry.snap(
                 lp.x, lp.y, sizePx, sw, sh,
@@ -452,11 +770,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
             lp.x = snapped.first
             lp.y = snapped.second
         }
-        view.alpha = s.bubbleAlphaPct / 100f
+        // 테마 컬러·투명도·크기는 메타볼 캔버스가 그리고, 캔버스 좌표도 함께 맞춘다
+        syncMetaballStyle()
+        syncMetaballGeometry()
         if (view.isAttachedToWindow) wm.updateViewLayout(view, lp)
     }
 
     private fun removeBubbleWindow() {
+        wallSnap.cancel()
+        main.removeCallbacks(frameRunnable)
+        frameScheduled = false
+        removeMetaballWindow()
         val view = bubbleView ?: return
         bubbleView = null
         bubbleParams = null
@@ -1070,6 +1394,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         dialParams = params
         dialChips = chips
         dialMode = mode
+        // 진행 링이 다이얼 스크림에 가리지 않도록 메타볼 캔버스를 다이얼 위로 올리고 본체는 숨긴다
+        raiseMetaballAboveDial()
     }
 
     private fun removeDialWindow() {
@@ -1077,6 +1403,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         dialView = null
         dialParams = null
         if (v.isAttachedToWindow) runCatching { wm.removeView(v) }
+        metaballView?.setDialOverlay(false)
     }
 
     /** ✕ · 바깥쪽 빈 영역 · 가운데 버블 탭으로 닫기 — 아무 것도 보내지 않는다. */
@@ -1131,16 +1458,38 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
     }
 
+    private fun defaultVibrator(): Vibrator? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+            vm.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
+    }.getOrNull()
+
     private fun vibrateLight() {
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                v.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
-            }
+            defaultVibrator()?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    /** 액체 다리가 '톡' 끊어질 때 — 짧고 또렳한 두 박자 진동. */
+    private fun vibrateSnap() {
+        val done = runCatching {
+            defaultVibrator()?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0L, 14L, 36L, 22L), intArrayOf(0, 160, 0, 100), -1)
+            )
+        }.getOrNull() != null
+        if (!done) runCatching {
+            defaultVibrator()?.vibrate(VibrationEffect.createOneShot(30, 170))
+        }
+    }
+
+    /** 5초 꾹 누르기 달성 — 뚜렷하게 긴 한 번의 진동. */
+    private fun vibrateStrong() {
+        runCatching {
+            defaultVibrator()?.vibrate(VibrationEffect.createOneShot(70, 230))
         }
     }
 

@@ -28,7 +28,14 @@ import com.dogyeom.yeoboseyo.ui.YeoboseyoTheme
  */
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** v1.2.0: 버블 5초 꾹 누르기로 열면 설정 탭(tab 0)으로 이동한다. */
+        const val EXTRA_OPEN_SETTINGS = "com.dogyeom.yeoboseyo.extra.OPEN_SETTINGS"
+    }
+
     private var tick by mutableIntStateOf(0)
+    /** 설정 탭으로 이동 요청 횟수 — 늘어날 때마다 화면이 tab 0 으로 전환한다. */
+    private var settingsRequest by mutableIntStateOf(0)
     private var pendingEnable = false
     private var askedOverlay = false
     private var askedMic = false
@@ -55,15 +62,33 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AppRepository.init(this)
+        if (savedInstanceState == null) consumeOpenSettings(intent)
         setContent {
             val accentHex = AppRepository.settings.value.accentColorHex
+            val request = settingsRequest
             YeoboseyoTheme(accentHex = accentHex) {
                 YeoboseyoScreen(
                     tick = tick,
+                    settingsRequest = request,
                     onToggleBubble = { wantOn -> onToggleBubble(wantOn) },
                     onPermissionClick = { kind -> onPermissionClick(kind) }
                 )
             }
+        }
+    }
+
+    /** singleTop + CLEAR_TOP: 이미 열려 있던 화면이 다시 오면 설정 탭으로 전환한다. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeOpenSettings(intent)
+    }
+
+    private fun consumeOpenSettings(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true) {
+            settingsRequest += 1
+            // 같은 인텐트가 재생성·재전달될 때 또 전환하지 않도록 지운다
+            intent.removeExtra(EXTRA_OPEN_SETTINGS)
         }
     }
 

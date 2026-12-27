@@ -1,15 +1,54 @@
-# 여보세요 (Yeoboseyo) v1.1.1
+# 여보세요 (Yeoboseyo) v1.2.0
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.1.1` (`versionCode 4`)
+- 버전: `1.2.0` (`versionCode 5`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.2.0 변경 사항
+
+### 1. 쫀득한 메타볼(구이) 플로팅 버블 — 필렛 도킹 · 액체 다리 · 톡 끊김 · 스쿼시/스트레치
+외부 라이브러리 없이 순수 Android `Canvas` 베지어 곡선 + `SpringValue` 물리(프레임당 약 16ms, 60fps 이상)로 구현했습니다. 테마 색(`accentColorHex`)·버블 크기·투명도 설정과 안전 영역 예약은 그대로입니다.
+
+- **그리는 방식(터치 투과 안전)**: 기존 버블 창(버블 크기 그대로)은 **투명한 터치 타깃**만 맡고, 실제 모양(본체·아이콘·필렛·다리·진행 링)은 **전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스** `BubbleMetaballView` 가 그립니다.
+  - `FLAG_NOT_TOUCHABLE` 창은 터치를 아예 받지 않으므로, 다리가 길게 늘어나도 터치 영역이 커지지 않고 다른 화면·다이얼·캡슐 터치를 가로채지 않습니다. 1탭/길게/드래그 판정은 기존 버블 크기 창 그대로입니다.
+- **벽에 붙어 있을 때(Docked)**: 화면 좌/우 가장자리와 버블 사이에 **오목한 베지어 필렛**이 그려져 동그라미가 얹혀 있는 게 아니라 가장자리에 한 몸처럼 녹아 붙어 보입니다.
+  - 벽 쪽 액체 목 반높이 0.54R, 부착 각도 58°(벽 방향 0°), 벽 바깥 2px 넘침(화면 가장자리 1px 틈 방지).
+- **떼어낼 때(Pull & Snap-off)**: 가장자리에서 끌어당기면 벽과 버블 사이에 **액체 다리**가 늘어나며 목이 가늘어지고(0.54R→0.22R) 부착 각도가 벽 쪽으로 모입니다(58°→30°).
+  - 벽~버블 가장자리 간격이 **버블 반지름 × 2.4**(`MetaballGeometry.BRIDGE_SNAP_FACTOR`)를 넘는 순간 **'톡' 끊어지며** 짧고 또렷한 두 박자 햅틱(`vibrateSnap`)과 함께 가로로 늘어났던 몸이 **탄성으로 원형으로 튕겨 돌아옵니다**(`SquashStretch.snapBack`).
+  - 다리/필렛 좌표는 `MetaballGeometry`(순수 기하)가 계산하고, 뷰는 그 값으로 `Path.cubicTo` + `Path.arcTo`(원호)를 그립니다. 좌/우 벽 모두 한 수식으로 대칭 처리됩니다.
+- **반대편 벽 스냅 & 스쿼시/스트레치**: 손을 떼면 `VelocityTracker` 속도를 반영해 **던진 방향 벽(기준 700px/s 이상) 또는 가까운 벽**으로 `WallSnapMotion`(가로 k=520·c=30, 세로 k=380·c=26 스프링)이 날아가 붙습니다.
+  - 벽에 부딪히는 순간 충격 속도에 비례해 **가로 찌그러짐(7~30%) + 세로 늘어남**, 언더댐핑 스프링(감쇠비 ≈ 0.26)으로 두어 번 **찰랑이며** 제자리로 돌아옵니다. 동시에 짧은 진동과 함께 도킹 필렛이 0.12초에 걸쳐 차오릅니다.
+  - 천천히 놓았거나 이미 벽에 붙어 있을 때는 스쿼시 없이 조용히 자리만 잡습니다.
+- **다이얼과의 관계**: 다이얼이 열려 있는 동안에는 메타볼 캔버스를 다이얼 위로 올리고 본체·필렛을 숨깁니다(다이얼이 자기 중심 버블을 직접 그리므로). 덕분에 진행 링이 다이얼 스크림에 가리지 않습니다.
+- 좌/우 도킹·끌어떼기 모양은 Python 베지어 미리보기(`/workspace/tmp/metaball_preview*.png`)로 눈으로 확인하고 같은 수식을 Kotlin 에 옮겼습니다.
+
+### 2. 버블 5초 꾹 누르기 → `여보세요` 설정 화면 열기 (ON/OFF 토글)
+- **설정 항목**: `AppSettings.longPressSettingsEnabled: Boolean = true`(기본 ON) 추가. `SettingsCodec` 12필드로 확장 — **v1.0.0(7필드)·v1.0.1(8필드)·v1.1.0/1.1.1(11필드) 저장값은 모두 기본 ON(true)** 으로 안전하게 복원됩니다.
+- **설정 UI**: 설정 탭에 `버블 5초 꾹 눌러 설정 열기` 스위치(보조 문구 `버블을 떼지 않고 5초 누르면 앱 설정이 열려요`)와 사용법 7번 안내를 추가했습니다. 맨 위 `플로팅 버튼` 스위치 위치는 그대로입니다.
+- **제스처 공존**(`HoldToSettingsGesture` 순수 상태머신):
+  - **1탭**(450ms 미만 해제): 기존대로 STT 시작.
+  - **0.4초 길게 누르기**: 기존대로 다이얼이 먼저 열림(설정 ON/OFF와 무관).
+  - **1.0~5.0초**: 다이얼이 열린 상태에서도 손가락을 떼지 않고 제자리(슬롭 8dp 이내)에 있으면 버블 테두리에 **얇은 원형 진행 링**이 12시 방향부터 부드럽게 차오릅니다(0.4~1.0초 구간은 다이얼 선택을 방해하지 않도록 아무 표시 없음). 매 프레임(16ms) 진행합니다.
+  - **5.0초 도달**: 다이얼을 닫고, 뚜렷한 긴 진동(`vibrateStrong`, 70ms·강도 230)과 함께 `MainActivity` 를 `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_SINGLE_TOP | FLAG_ACTIVITY_CLEAR_TOP` + `EXTRA_OPEN_SETTINGS` 로 실행해 **설정 탭(tab 0)** 으로 전환합니다(`onNewIntent` 처리 + `LaunchedEffect(settingsRequest)`).
+  - 5초를 막 넘기고 손을 떼도 열리게 UP 시점에도 확인하고, 5초 동작 뒤의 남은 UP/MOVE 이벤트는 삼켜서 엉뚱한 STT·이동이 실행되지 않습니다.
+  - **드래그로 메타볼을 당겨 떼어내는 순간**(또는 0.4초 뒤 다이얼이 열린 상태에서 슬롭을 넘겨 움직이면) 5초 타이머·진행 링이 취소되고 다이얼은 접힙니다. `longPressSettingsEnabled == false` 면 진행 링·5초 동작이 완전히 꺼집니다(기존 0.4초 다이얼은 유지).
+
+### 3. (긴급 추가 수정) 컬러 피커가 3버튼 내비게이션 바와 **여전히 겹치던** 문제 — 원인과 원천 차단
+- **v1.1.1 에서 왜 여전히 겹칠 수 있었나**: v1.1.1 은 Compose `Dialog` 창에 `decorFitsSystemWindows = false` 와 `WindowInsets.safeDrawing` 패딩을 줬습니다. 하지만 `Dialog` 는 **별도 Window** 입니다. targetSdk 35 edge-to-edge 강제 환경에서 Activity 창(`enableEdgeToEdge()`)에는 인셋이 정상 전달되지만, **삼성 One UI 등 일부 환경의 Dialog 창에는 `WindowInsets.safeDrawing` 이 0(또는 불완전)으로 전달**됩니다 — 다이얼로그 창은 Activity 의 인셋 디스패치와 별개로 창이 만들어지고, Compose `Dialog` 의 `decorFitsSystemWindows` 설정은 플랫폼 Dialog 창의 인셋 소비(`WindowInsets` 소비)와 맞물려 OEM 구현 차이가 생깁니다. 결과적으로 `safeDrawing` 하단 인셋이 0 이면 카드가 화면 아래까지 내려가 `취소 | 완료` 버튼이 3버튼 내비게이션 바(`||| ○ <`)와 다시 겹칩니다. v1.1.1 의 수정은 "창도 edge-to-edge 가 된다"는 전제에만 기대고 있었고, **창에 인셋이 실제로 오는지**는 보장하지 못했습니다.
+- **v1.2.0 해결(선택지 1 — 인앱 모달)**: 별도 `Dialog` 창을 아예 없앴습니다.
+  - `ColorPickerDialog` → **`ColorPickerModal`**: `MainActivity` 루트 `Box`(이미 `enableEdgeToEdge()` + `WindowInsets.safeDrawing` 이 확실히 동작하는 Activity 창) 위에 **스크림 + 카드**로 렌더링합니다. 모달 내용 영역 `Box` 가 `windowInsetsPadding(WindowInsets.safeDrawing)`(상태바 ∪ 3버튼 내비게이션 바 ∪ 컷아웃 ∪ 키보드) 안에서 가운데 정렬되고, 카드 바깥 여백만 12~16dp 입니다(이중 패딩 없음 — 루트 본문 Column 이 아니라 오버레이 Box 가 직접 인셋을 적용). Activity 창의 인셋은 메인 화면이 이미 정상 사용 중인 경로라 OEM·OS 버전과 무관하게 100% 보장됩니다.
+  - 닫기: **뒤로 가기 `BackHandler`**, **바깥 스크림 탭**, `취소` — 모두 후보를 버리고 닫기만 합니다(원래 테마 색 유지). 카드 안의 탭은 `detectTapGestures {}` 로 소비해 스크림으로 넘어가지 않습니다.
+  - `완료`: `ColorPickerOps.confirm(candidate, recentColors)` 로 후보를 정규화 → `AppRepository.updateSettings(accentColorHex = hex, recentColorHexes = ...)` 즉시 저장·반영(버블·파형·다이얼·앱 전체).
+  - **같은 문제가 있던 나머지 두 다이얼로그도 모두 인앱 모달로 전환**: `어디로 보낼까요?` (`ShareTargetModal`) · `히스토리를 모두 비울까요?` (`ClearHistoryModal`). 이제 `YeoboseyoUi.kt` 에 `Dialog(`·`AlertDialog(`·`DialogProperties` 호출이 **하나도 없습니다**(소스 계약 테스트로 검증).
+  - 공통 껍데기 `InAppModalScaffold`(BackHandler + 스크림 + safeDrawing 내용 영역)와 `ModalCard`(흰 라운드 카드, 최대 폭 420dp, 카드 탭 소비)를 세 모달이 공유합니다.
+  - `#HEX`·`R/G/B` 입력 처리는 순수 로직 `ColorPickerOps` 로 분리해 단위 테스트합니다(초안 정리·범위 검증·최근 색 갱신·완료 확정·취소 유지).
 
 ## v1.1.1 변경 사항
 
@@ -101,7 +140,17 @@
 [버블 길게 누르기(약 400ms, 이동 없음)]
    └─ 짧은 진동 → 부채꼴 다이얼 먼저 펼침 → 대상 선택(또는 ✕/바깥 탭으로 취소)
         └─ 선택 즉시 하단 인식 캡슐 + STT 시작
-             └─ 인식 완료 → 히스토리 기록 + 고른 대상으로 바로 복사/전송/공유 시트 (다이얼 다시 안 뜸)
+             └─ 인식 완료 → 히스토리 기록 → 고른 대상으로 바로 복사/전송/공유 시트 (다이얼 다시 안 뜸)
+
+[버블 5초 꾹 누르기(손을 떼지 않고 제자리, 설정 ON)]
+   └─ 0.4초: 다이얼 먼저 열림 → 1.0~5.0초: 버블 테두리에 진행 링이 차오름 (다이얼 위)
+        └─ 5.0초: 다이얼 닫힘 + 뚜렷한 진동 → MainActivity 설정 탭(tab 0) 열림
+        └─ 5초 전에 드래그하면 타이머·링 취소 → 메타볼 끌어떼기로 전환
+
+[버블을 가장자리에서 끌어떼기]
+   └─ 벽에 붙어 필렛으로 녹아 있음 → 끌면 액체 다리가 늘어남(목 가늘어짐·부착 각도 모임)
+        └─ 벽~버블 간격 > 반지름 × 2.4: '톡' 끊김(두 박자 진동) + 몸이 탄성으로 원형 복귀 → 자유 드래그
+             └─ 손 떼면 속도 반영해 던진 쪽/가까운 벽으로 스프링 스냅 → 착지 스쿼시·스트레치 + 찰랑임 + 필렛
 ```
 
 ## 주요 기능
@@ -109,15 +158,15 @@
 | 영역 | 내용 |
 |---|---|
 | 테마 컬러 | 기본 42번 차콜 그레이 `#1F2937`. 설정 › 테마 컬러 → One UI 스타일 2탭 피커(표준 50색 / 사용자 지정 2D 스펙트럼 + 밝기 + HEX·RGB 편집 + 최근 색 5개). 완료 즉시 버블·파형·다이얼·캡슐·앱 전체 반영 |
-| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이, 포인트 색 원형 버블, 드래그·가장자리 스냅·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더(실시간 반영), 1탭/길게 누르기(약 400ms) |
+| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이. **쫀득한 메타볼 버블**(벽 도킹 필렛 · 끌어떼면 액체 다리가 늘다 반지름×2.4에서 '톡' 끊김 · 놓으면 속도 반영 반대편/가까운 벽 스프링 스냅 + 착지 스쿼시·스트레치) — 전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스로 그리고 터치 타깃은 기존 버블 크기 창. 드래그·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더, 1탭/길게(400ms)/**5초 꾹 누르면 설정 열기**(ON/OFF) |
 | 백그라운드 유지 | `FloatingBubbleService` 포그라운드 서비스(`foregroundServiceType="microphone"`), 상시 알림(끄기 액션 포함) |
 | 음성 인식 | `SpeechRecognizer` `ko-KR`, 부분 결과(실시간 표시), 파형은 `onRmsChanged` 반영, 오디오 미저장 |
 | 한 손 다이얼 | 반지름 93dp · 부채꼴 120~140° · 좌우 자동 반전 · 화면 경계 클램핑 · 7개 이상 2단(93/128dp) 겹침 방지 · 탭/드래그 선택 · 바깥 탭/✕ 닫기 · 가운데 텍스트 말풍선 |
 | 하단 캡슐 모드 | v1.0.1과 동일: `클립보드`(고정 첫 번째) → 최근 앱 → `기타`, 내용이 화면 폭을 넘을 때만 가로 스크롤 |
 | 최근 공유 앱(MRU) | 직접 등록 없음. `기타` = `Intent.createChooser` + `ChooserResultReceiver`가 `EXTRA_CHOSEN_COMPONENT`를 받아 최근 순 저장(최대 10개 기억, 표시 1~10·기본 5) |
 | 직접 공유 | `ACTION_SEND`(`text/plain`)를 해당 컴포넌트/패키지로 호출. 실패 시 클립보드에 복사 + 앱 실행 또는 안내 토스트 |
-| 메인 화면 | 중립 회색 표면 + 현재 테마 포인트 색, `여보세요` 헤더(수화기·파형 심볼), 플로팅 버튼 스위치, 권한 배지 3종, 탭 2개(설정·히스토리), Edge-to-Edge |
-| 설정 | **테마 컬러**, **공유 UI 방식**, 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/길게 누르기 안내 포함) |
+| 메인 화면 | 중립 회색 표면 + 현재 테마 포인트 색, `여보세요` 헤더(수화기·파형 심볼), 플로팅 버튼 스위치(위치 유지), 권한 배지 3종, 탭 2개(설정·히스토리), Edge-to-Edge. 컬러 피커·공유 대상·전체 비우기 확인은 모두 **Activity 루트 Box 위 인앱 모달**(BackHandler·스크림 탭·safeDrawing) |
+| 설정 | **테마 컬러**(인앱 모달 피커), **공유 UI 방식**, **버블 5초 꾹 눌러 설정 열기**, 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/길게/5초/메타볼 안내 포함) |
 | 히스토리 | 최신순 최대 500건, 1탭 복사·공유(클립보드 → 최근 앱 → 기타)·삭제·전체 비우기 |
 
 ## 소스 구조
@@ -125,15 +174,19 @@
 ```
 app/src/main/java/com/dogyeom/yeoboseyo/
 ├─ core/                  (순수 Kotlin — JVM 단위 테스트 대상)
-│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes) · SettingsCodec(11필드, 7/8필드 하위호환)
+│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled) · SettingsCodec(12필드, 7/8/11필드 하위호환)
 │  │                      · HistoryOps/Codec · BubbleGeometry · SharePlanner · ShareRowOps · ClipboardAction · RecognizerText
 │  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색) · ColorHistoryOps · ShareUiMode
-│  └─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest)
+│  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest)
+│  ├─ Metaball.kt         MetaballGeometry(도킹 필렛·액체 다리 베지어 파라미터·끊김 임계값 반지름×2.4·stretchProgress)
+│  ├─ BubblePhysics.kt    SpringValue · SquashStretch(착지 스쿼시/스트레치·끊김 복귀) · WallSnapMotion(벽 스냅 스프링+착지 판정)
+│  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
+│  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
 ├─ data/                  AppPrefs(SharedPreferences) · AppRepository(Compose 상태 + 즉시 저장)
-├─ overlay/               FloatingBubbleService(버블·캡슐·다이얼·STT·길게 누르기) · RadialDialView(다이얼 캔버스 뷰) · WaveformView · AppInfoLoader
+├─ overlay/               FloatingBubbleService(버블·메타볼 물리·캡슐·다이얼·STT·길게/5초 누르기) · BubbleMetaballView(메타볼 캔버스) · RadialDialView(다이얼 캔버스 뷰) · WaveformView · AppInfoLoader
 │                         ShareHelper · ChooserResultReceiver · NotificationHelper
 ├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커)
-├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입
+├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
 └─ YeoboseyoApp.kt        Application 초기화
 
 app/src/main/res/
@@ -153,23 +206,29 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **81건 전부 통과** (v1.1.0의 79건 + v1.1.1 신규 2건: `ColorMath.contrastRatio/contrastInk`·50색 스와치 번호 대비 4.2:1 이상)
-  - `MruOpsTest` 11 · `SettingsTest` 12 · `HistoryTest` 9 · `ColorMathTest` 9 · `RadialDialGeometryTest` 8 ·
-    `YeoboseyoPaletteTest` 8 · `ShareRowOpsTest` 6 · `ShareLogicTest` 6 · `BubbleGeometryTest` 5 · `RecognizerTextTest` 4 · `ClipboardActionTest` 3
-  - 신규: `YeoboseyoPalette` 50색 번호·중복·HEX 유효성·확정 목록 순서·기본값 42번 / `ColorMath` HEX 정규화·RGB↔HSV 왕복·휘도 대비 색 /
-    `RadialDialGeometry` 좌우 반전·88~96dp 반지름·120~140°·화면 경계 클램핑·7개 이상 2단 겹침 방지·hitTest·바깥 영역 판정 /
-    `SettingsCodec` 신규 3필드 왕복·레거시 7/8필드 하위 호환·잘못된 값 폴백
-- Android Lint release: **오류 0건** (경고 7건 — API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더 권고 수준)
-- 릴리스 APK: `Yeoboseyo-v1.1.1.apk` (**1,192,395 bytes**, 약 1.19MB)
-  - SHA-256 `bd9e7fe7b55442ce877b7ab72ca24c4029ef53a1dda27bef69e1f6e7c82e3710`
-  - 서명 인증서: `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
-    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0·v1.0.1·v1.1.0 과 동일 → 덮어쓰기 업데이트 가능)
+- JVM 단위 테스트 **131건 전부 통과** (기존 81건 + v1.2.0 신규 50건)
+  - 신규: `MetaballGeometryTest` 10(벽 판정·도킹 간격·끊김 임계값 2.4R·stretch 진행도·필렛/다리 파라미터 단조성·필렛 0~1 보정·해제 시 벽 선택) ·
+    `BubblePhysicsTest` 11(스프링 감쇠·언더댐핑 왕복·큰 dt 안정성 · `SquashStretch` 착지/끊김 복귀/보정 · `WallSnapMotion` 착지 1회·충격 속도·반대편 벽·조용한 착지) ·
+    `HoldToSettingsGestureTest` 8(400ms 다이얼 · 1~5초 링 선형 증가 · 5초 트리거 1회·소비 · 드래그 취소 · UP 취소 · OFF 시 링/트리거 비활성(다이얼 유지) · 공존 시나리오) ·
+    `SettingsV12CodecTest` 7(기본 ON · 12번째 필드 인코딩 · OFF 왕복 · v1.1.1 11필드/레거시 7·8필드 기본 ON · 잘못된 값 폴백) ·
+    `ColorPickerOpsTest` 5(#HEX/R/G/B 초안·범위 검증·최근 색 MRU·완료 즉시 반영+코덱 왕복·취소 유지) ·
+    `V12SourceContractTest` 9(별도 Dialog/AlertDialog 창 제거 · BackHandler/스크림 탭/safeDrawing/카드 탭 소비 · 완료 즉시 저장 배선 · 루트 Box 모달·설정 탭 전환 · 5초 토글 · 메타볼 FLAG_NOT_TOUCHABLE 분리 · 5초 트리거 배선 · 드래그 끊김/스쿼시 배선 · MainActivity 인텐트 처리)
+- Android Lint release: **오류 0건** (경고 7건 — v1.1.0/1.1.1과 동일: API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더 권고. 새 경고 없음)
+- 릴리스 APK: `Yeoboseyo-v1.2.0.apk` (**1,188,887 bytes**, 약 1.19MB)
+  - SHA-256 `afe37c8efb0851a82d125c2fc83df3ab2ff4b1e9ec8afa3c211b77a315de5bf5`
+  - 서명: `apksigner verify` 통과(v2), 인증서 `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
+    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.1.1 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
+- 빌드 로그: `/workspace/tmp/yeoboseyo-test-120.log`, `/workspace/tmp/yeoboseyo-lint-120.log`, `/workspace/tmp/yeoboseyo-final-120.log`, `/workspace/tmp/yeoboseyo-build-120.log`
+- 메타볼 곡선 미리보기: `/workspace/tmp/metaball_preview_single.png` (검증용 Python 미리보기 — 앱에는 포함되지 않음)
 
 ## 설치 후 실기기에서 확인할 것
 
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 
+0. **v1.2.0 컬러 피커 겹침 재확인**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` → 카드 하단 `취소 | 완료` 가 내비게이션 바 **위로** 올라와 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지, 뒤로 가기·바깥 어두운 곳 탭으로 닫히고 테마 색이 바뀌지 않는지 확인합니다. 같은 모달로 바뀐 `어디로 보낼까요?`·`전체 비우기` 확인창도 같습니다.
+0-1. **쫀득한 메타볼**: 버블이 가장자리에 오목한 필렛으로 녹아 붙어 보이는지 → 끌어당기면 액체 다리가 늘어나다 버블 반지름의 약 2.4배 거리에서 '톡' 끊기며 짧은 두 박자 진동과 함께 원형으로 튕겨 돌아오는지 → 놓으면 던진 쪽(빠르게 던지면 반대편 벽)으로 스프링처럼 날아가 붙으면서 가로로 찌그러졌다 찰랑이며 돌아오는지 확인합니다.
+0-2. **5초 꾹 누르기**: 버블을 떼지 않고 4~5초간 누르고 있으면 0.4초에 다이얼이 뜬 뒤 1초쯤부터 버블 테두리에 원형 진행 링이 차오르고, 5초에 뚜렷한 진동과 함께 `여보세요` 설정 탭이 열리는지 확인합니다. 드래그로 끌기 시작하면 링·타이머가 취소되는지, 설정 › `버블 5초 꾹 눌러 설정 열기` 를 끄면 링·5초 동작이 완전히 사라지고 0.4초 다이얼은 그대로인지 확인합니다.
 1. **아이콘·첫 화면**: 런처에 차콜 그레이 배경 + 흰색 수화기·파형 아이콘으로 보이고, 앱을 열면 헤더·스위치·슬라이더가 차콜 그레이인지 확인합니다.
 1-1. **v1.1.1 컬러 피커 하단 버튼**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` 를 열면 `취소 | 완료` 가 내비게이션 바 **위로 16dp 이상 띄워져** 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지 확인합니다. 공유 대상 목록(`어디로 보낼까요?`)과 `전체 비우기` 확인창도 내비게이션 바에 가리지 않는지 봐 주세요.
 2. **테마 컬러 피커**: 설정 › `테마 컬러` → `표준` 탭 50색 격자(42번 선택 표시) → `사용자 지정` 탭 2D 스펙트럼 드래그·밝기 슬라이더·HEX/RGB 직접 입력·최근 색 5개 → `완료` 후 **떠 있는 버블 색·다이얼 하이라이트·파형·화면 전체**가 즉시 바뀌고 앱을 껐다 켜도 유지되는지 확인합니다.

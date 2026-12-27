@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,7 +48,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,8 +94,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.dogyeom.yeoboseyo.R
@@ -101,6 +101,7 @@ import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
 import com.dogyeom.yeoboseyo.core.ColorHistoryOps
 import com.dogyeom.yeoboseyo.core.ColorMath
+import com.dogyeom.yeoboseyo.core.ColorPickerOps
 import com.dogyeom.yeoboseyo.core.HistoryEntry
 import com.dogyeom.yeoboseyo.core.Hsv
 import com.dogyeom.yeoboseyo.core.MruOps
@@ -122,6 +123,7 @@ enum class PermKind { OVERLAY, MIC, NOTIF }
 @Composable
 fun YeoboseyoScreen(
     tick: Int,
+    settingsRequest: Int = 0,
     onToggleBubble: (Boolean) -> Unit,
     onPermissionClick: (PermKind) -> Unit
 ) {
@@ -145,194 +147,226 @@ fun YeoboseyoScreen(
     var tab by remember { mutableIntStateOf(0) }
     var showClearDialog by remember { mutableStateOf(false) }
     var shareEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    var showColorPicker by remember { mutableStateOf(false) }
 
-    Column(
+    // v1.2.0: 버블 5초 꾹 누르기로 이 화면이 불리면(settingsRequest 증가) 설정 탭(tab 0)으로 전환하고
+    // 열려 있던 모달은 닫는다.
+    LaunchedEffect(settingsRequest) {
+        if (settingsRequest > 0) {
+            showColorPicker = false
+            showClearDialog = false
+            shareEntry = null
+            tab = 0
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(YeoColors.Bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // ── 헤더 ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.base),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_brand_symbol),
-                    contentDescription = null,
-                    tint = accent.onBase,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "여보세요",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = YeoColors.TextMain
-                )
-                Text(
-                    text = "플로팅 음성 인식 · 말하면 복사·공유",
-                    fontSize = 12.sp,
-                    color = YeoColors.TextDim
-                )
-            }
-        }
-
+        // ── 본문: Activity 창의 safeDrawing(상태바·내비게이션 바·컷아웃·키보드) 안에 놓인다 ──
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .fillMaxSize()
+                .background(YeoColors.Bg)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            // ── 플로팅 버튼 ON/OFF ──
-            SectionCard {
-                Row(
+            // ── 헤더 ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.base),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "플로팅 버튼",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = YeoColors.TextMain
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (bubbleOn) "켜짐 · 어느 화면에서나 포인트 색 버블을 누르세요"
-                            else "다른 앱 위에 뜨는 마이크 버블",
-                            fontSize = 12.sp,
-                            color = if (bubbleOn) accent.ink else YeoColors.TextDim
-                        )
-                    }
-                    Switch(
-                        checked = bubbleOn,
-                        onCheckedChange = onToggleBubble,
-                        colors = accentSwitchColors()
+                    Icon(
+                        painter = painterResource(R.drawable.ic_brand_symbol),
+                        contentDescription = null,
+                        tint = accent.onBase,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "여보세요",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = YeoColors.TextMain
+                    )
+                    Text(
+                        text = "플로팅 음성 인식 · 말하면 복사·공유",
+                        fontSize = 12.sp,
+                        color = YeoColors.TextDim
                     )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // ── 권한 상태 배지 3종 ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PermissionChip(
-                    label = "화면 위 표시",
-                    granted = overlayGranted,
-                    modifier = Modifier.weight(1f)
-                ) { onPermissionClick(PermKind.OVERLAY) }
-                PermissionChip(
-                    label = "마이크",
-                    granted = micGranted,
-                    modifier = Modifier.weight(1f)
-                ) { onPermissionClick(PermKind.MIC) }
-                PermissionChip(
-                    label = "알림",
-                    granted = notifGranted,
-                    modifier = Modifier.weight(1f)
-                ) { onPermissionClick(PermKind.NOTIF) }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // ── 탭 ──
-            Row(
+            Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(YeoColors.TabTrack)
-                    .padding(4.dp)
+                    .padding(horizontal = 16.dp)
             ) {
-                SegmentTab(
-                    label = "설정",
-                    selected = tab == 0,
-                    modifier = Modifier.weight(1f)
-                ) { tab = 0 }
-                SegmentTab(
-                    label = if (history.isEmpty()) "히스토리" else "히스토리 ${history.size}",
-                    selected = tab == 1,
-                    modifier = Modifier.weight(1f)
-                ) { tab = 1 }
-            }
+                // ── 플로팅 버튼 ON/OFF (위치 유지 — v1.2.0 변경 금지) ──
+                SectionCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "플로팅 버튼",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = YeoColors.TextMain
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (bubbleOn) "켜짐 · 어느 화면에서나 포인트 색 버블을 누르세요"
+                                else "다른 앱 위에 뜨는 마이크 버블",
+                                fontSize = 12.sp,
+                                color = if (bubbleOn) accent.ink else YeoColors.TextDim
+                            )
+                        }
+                        Switch(
+                            checked = bubbleOn,
+                            onCheckedChange = onToggleBubble,
+                            colors = accentSwitchColors()
+                        )
+                    }
+                }
 
-            Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
-            if (tab == 0) {
-                SettingsTab(
-                    settings = settings,
-                    recent = recent,
+                // ── 권한 상태 배지 3종 ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PermissionChip(
+                        label = "화면 위 표시",
+                        granted = overlayGranted,
+                        modifier = Modifier.weight(1f)
+                    ) { onPermissionClick(PermKind.OVERLAY) }
+                    PermissionChip(
+                        label = "마이크",
+                        granted = micGranted,
+                        modifier = Modifier.weight(1f)
+                    ) { onPermissionClick(PermKind.MIC) }
+                    PermissionChip(
+                        label = "알림",
+                        granted = notifGranted,
+                        modifier = Modifier.weight(1f)
+                    ) { onPermissionClick(PermKind.NOTIF) }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // ── 탭 ──
+                Row(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxWidth()
-                )
-            } else {
-                HistoryTab(
-                    history = history,
-                    recent = recent,
-                    recentCount = settings.recentCount,
-                    onClearAll = { showClearDialog = true },
-                    onCopy = { entry ->
-                        val ok = ShareHelper.copyToClipboard(context, entry.text)
-                        Toast.makeText(
-                            context,
-                            if (ok) "클립보드에 복사했어요" else "복사하지 못했어요",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    onShare = { entry -> shareEntry = entry },
-                    onDelete = { entry -> AppRepository.deleteHistory(context, entry.id) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(YeoColors.TabTrack)
+                        .padding(4.dp)
+                ) {
+                    SegmentTab(
+                        label = "설정",
+                        selected = tab == 0,
+                        modifier = Modifier.weight(1f)
+                    ) { tab = 0 }
+                    SegmentTab(
+                        label = if (history.isEmpty()) "히스토리" else "히스토리 ${history.size}",
+                        selected = tab == 1,
+                        modifier = Modifier.weight(1f)
+                    ) { tab = 1 }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                if (tab == 0) {
+                    SettingsTab(
+                        settings = settings,
+                        recent = recent,
+                        onOpenColorPicker = { showColorPicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                } else {
+                    HistoryTab(
+                        history = history,
+                        recent = recent,
+                        recentCount = settings.recentCount,
+                        onClearAll = { showClearDialog = true },
+                        onCopy = { entry ->
+                            val ok = ShareHelper.copyToClipboard(context, entry.text)
+                            Toast.makeText(
+                                context,
+                                if (ok) "클립보드에 복사했어요" else "복사하지 못했어요",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onShare = { entry -> shareEntry = entry },
+                        onDelete = { entry -> AppRepository.deleteHistory(context, entry.id) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
             }
         }
-    }
 
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            // v1.1.1: 다이얼로그 창이 edge-to-edge 여도 카드가 상태바·내비게이션 바에 닿지 않게 안전 영역 패딩을 둔다.
-            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-            title = { Text("히스토리를 모두 비울까요?", fontWeight = FontWeight.SemiBold) },
-            text = { Text("변환된 텍스트 기록이 전부 지워지며 되돌릴 수 없어요.") },
-            confirmButton = {
-                TextButton(onClick = {
+        // ── 인앱 모달 (Activity 루트 Box 위 · safeDrawing 안) ──────────────
+        // v1.2.0: 별도 Dialog 창은 삼성 One UI(3버튼 내비게이션 바)에서 WindowInsets.safeDrawing 이
+        // 0 으로 전달돼 버튼이 내비게이션 바와 겹칠 수 있었다. 창을 띄우지 않고 이 Box 위에 그려
+        // Activity 창의 safeDrawing 안전 영역을 OS 버전과 무관하게 그대로 쓴다.
+        if (showColorPicker) {
+            ColorPickerModal(
+                initialHex = settings.accentColorHex,
+                recentColors = settings.recentColorHexes,
+                onDismiss = { showColorPicker = false },
+                onConfirm = { candidate ->
+                    // 완료: 후보를 정규화해 테마 색으로 즉시 반영하고 최근 색 1순위로 올린다
+                    ColorPickerOps.confirm(candidate, settings.recentColorHexes)?.let { confirmed ->
+                        AppRepository.updateSettings(context) { s ->
+                            s.copy(accentColorHex = confirmed.hex, recentColorHexes = confirmed.recentColors)
+                        }
+                    }
+                    showColorPicker = false
+                }
+            )
+        }
+
+        if (showClearDialog) {
+            ClearHistoryModal(
+                onDismiss = { showClearDialog = false },
+                onConfirm = {
                     AppRepository.clearHistory(context)
                     showClearDialog = false
-                }) { Text("전체 비우기", color = YeoColors.Red, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("취소", color = YeoColors.TextDim) }
-            }
-        )
-    }
+                }
+            )
+        }
 
-    val pendingShare = shareEntry
-    if (pendingShare != null) {
-        ShareTargetDialog(
-            text = pendingShare.text,
-            recent = recent,
-            recentCount = settings.recentCount,
-            onDismiss = { shareEntry = null }
-        )
+        val pendingShare = shareEntry
+        if (pendingShare != null) {
+            ShareTargetModal(
+                text = pendingShare.text,
+                recent = recent,
+                recentCount = settings.recentCount,
+                onDismiss = { shareEntry = null }
+            )
+        }
     }
 }
 
@@ -444,11 +478,11 @@ private fun SegmentTab(
 private fun SettingsTab(
     settings: AppSettings,
     recent: List<AppTarget>,
+    onOpenColorPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val accent = LocalYeoAccent.current
-    var showColorPicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState())
@@ -458,7 +492,7 @@ private fun SettingsTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showColorPicker = true }
+                    .clickable { onOpenColorPicker() }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -532,6 +566,37 @@ private fun SettingsTab(
                         AppRepository.updateSettings(context) { it.copy(shareUiMode = ShareUiMode.CAPSULE) }
                     }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // ── v1.2.0: 버블 5초 꾹 누르기 → 설정 화면 열기 ──
+        SectionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("버블 5초 꾹 눌러 설정 열기", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "버블을 떼지 않고 5초 누르면 앱 설정이 열려요",
+                        fontSize = 12.sp,
+                        color = YeoColors.TextDim,
+                        lineHeight = 17.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.longPressSettingsEnabled,
+                    onCheckedChange = { on ->
+                        AppRepository.updateSettings(context) { it.copy(longPressSettingsEnabled = on) }
+                    },
+                    colors = accentSwitchColors()
+                )
             }
         }
 
@@ -734,7 +799,8 @@ private fun SettingsTab(
                         "3. 버블을 길게 누르면 다이얼이 먼저 떠요 — 길게 누르기: 고르고 바로 말하기(고른 곳으로 끝나자마자 전송)\n" +
                         "4. '${ShareRowOps.CLIPBOARD_LABEL}'는 복사, 최근 앱은 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
                         "5. 공유 UI 방식을 '${ShareUiMode.CAPSULE.label}'로 바꾸면 말이 끝난 뒤 화면 아래 칩 줄에서 골라요\n" +
-                        "6. 버블은 끌어서 옮기고 가장자리에 붙으며 마지막 위치를 기억해요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요",
+                        "6. 버블은 화면 가장자리에 쫀득하게 붙어 있어요 — 끌어당기면 액체처럼 늘어나다 '톡' 떨어지고, 놓으면 가까운(또는 던진 쪽) 벽으로 찰랑이며 붙어요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요\n" +
+                        "7. 버블을 떼지 않고 5초 동안 꾹 누르고 있으면 이 설정 화면이 열려요 (위 '버블 5초 꾹 눌러 설정 열기'에서 끌 수 있어요)",
                     fontSize = 12.sp,
                     color = accent.ink,
                     lineHeight = 19.sp
@@ -742,23 +808,6 @@ private fun SettingsTab(
             }
         }
         Spacer(Modifier.height(20.dp))
-    }
-
-    if (showColorPicker) {
-        ColorPickerDialog(
-            initialHex = settings.accentColorHex,
-            recentColors = settings.recentColorHexes,
-            onDismiss = { showColorPicker = false },
-            onConfirm = { hex ->
-                AppRepository.updateSettings(context) { s ->
-                    s.copy(
-                        accentColorHex = hex,
-                        recentColorHexes = ColorHistoryOps.touch(s.recentColorHexes, hex)
-                    )
-                }
-                showColorPicker = false
-            }
-        )
     }
 }
 
@@ -770,7 +819,7 @@ private fun hexArgb(hex: String): Int =
     ColorMath.hexToArgb(hex) ?: ColorMath.hexToArgb(YeoboseyoPalette.DEFAULT_HEX)!!
 
 @Composable
-private fun ColorPickerDialog(
+private fun ColorPickerModal(
     initialHex: String,
     recentColors: List<String>,
     onDismiss: () -> Unit,
@@ -820,225 +869,286 @@ private fun ColorPickerDialog(
 
     /** 직접 편집한 R·G·B 가 모두 0~255 이면 색을 갱신한다(편집 중인 입력칸은 그대로 둔다). */
     fun commitRgbInputs() {
-        val rr = rInput.toIntOrNull() ?: return
-        val gg = gInput.toIntOrNull() ?: return
-        val bb = bInput.toIntOrNull() ?: return
-        if (rr !in 0..255 || gg !in 0..255 || bb !in 0..255) return
-        val hex = ColorMath.rgbToHex(rr, gg, bb)
-        candidate = hex
-        hsv = ColorMath.rgbToHsv(rr, gg, bb)
-        hexInput = hex
+        val commit = ColorPickerOps.rgbCommit(rInput, gInput, bInput) ?: return
+        candidate = commit.hex
+        hsv = commit.hsv
+        hexInput = commit.hex
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        // v1.1.1: Android 15+(targetSdk 35) edge-to-edge 환경에서는 다이얼로그 창도 상태바·내비게이션 바 뒤까지
-        // 그려진다(예전에는 heightIn(max = screenHeightDp - 48) 로 버텼지만 3버튼 내비게이션 바와 겹쳤다).
-        // 창을 명시적으로 edge-to-edge 로 두고, 아래에서 WindowInsets.safeDrawing 으로 인셋을 직접 피한다.
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                // safeDrawing = systemBars(상단 상태바 + 하단 3버튼 내비게이션 바) ∪ displayCutout ∪ ime(키보드).
-                // 그래서 카드가 상태바 아래·내비게이션 바 위·키보드 위 안전 영역 안에만 놓인다.
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
+    // v1.2.0: 별도 Dialog 창을 띄우지 않고 Activity 루트 Box 위에 그리는 인앱 모달.
+    //  - 뒤로 가기(BackHandler) · 바깥 스크림 탭 → onDismiss(후보 버리고 닫기)
+    //  - 내용은 이 Box 가 준 safeDrawing(상태바·3버튼 내비게이션 바·컷아웃·키보드) 안에만 놓인다.
+    InAppModalScaffold(onDismiss = onDismiss) {
+        ModalCard(contentPadding = 18.dp) {
+            // ── 탭: 표준 / 사용자 지정 ──
+            Row(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    // 높이 상한은 Box 가 준 (안전 영역 - 바깥 여백) 제약을 그대로 쓴다 — 키보드가 올라오면 자동으로 줄고,
-                    // 가운데 스크롤 영역(weight(1f, fill = false))만 그만큼 작아진다.
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Color.White)
-                    .padding(horizontal = 18.dp)
+                    .padding(top = 16.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFFF3F4F6))
+                    .padding(4.dp)
             ) {
-                // ── 탭: 표준 / 사용자 지정 ──
+                PickerTab(label = "표준", selected = tab == 0, modifier = Modifier.weight(1f)) { tab = 0 }
+                PickerTab(label = "사용자 지정", selected = tab == 1, modifier = Modifier.weight(1f)) { tab = 1 }
+            }
+
+            // ── 가운데 내용(스크롤 가능) ──
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 14.dp)
+            ) {
+                if (tab == 0) {
+                    StandardPaletteGrid(
+                        candidate = candidate,
+                        onPick = { hex -> applyHex(hex) }
+                    )
+                } else {
+                    CustomColorPane(
+                        hsv = hsv,
+                        candidate = candidate,
+                        onHsvChange = { applyHsv(it) }
+                    )
+                }
+            }
+
+            // ── 공통 하단: 이전|새 색 · HEX · RGB ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFFF3F4F6))
-                        .padding(4.dp)
+                        .size(width = 52.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, YeoColors.Outline, RoundedCornerShape(10.dp))
                 ) {
-                    PickerTab(label = "표준", selected = tab == 0, modifier = Modifier.weight(1f)) { tab = 0 }
-                    PickerTab(label = "사용자 지정", selected = tab == 1, modifier = Modifier.weight(1f)) { tab = 1 }
-                }
-
-                // ── 가운데 내용(스크롤 가능) ──
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 14.dp)
-                ) {
-                    if (tab == 0) {
-                        StandardPaletteGrid(
-                            candidate = candidate,
-                            onPick = { hex -> applyHex(hex) }
-                        )
-                    } else {
-                        CustomColorPane(
-                            hsv = hsv,
-                            candidate = candidate,
-                            onHsvChange = { applyHsv(it) }
-                        )
-                    }
-                }
-
-                // ── 공통 하단: 이전|새 색 · HEX · RGB ──
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .size(width = 52.dp, height = 38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, YeoColors.Outline, RoundedCornerShape(10.dp))
-                    ) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Color(hexArgb(startHex)))
-                        )
-                        Box(
-                            Modifier
-                                .width(2.dp)
-                                .fillMaxHeight()
-                                .background(Color.White)
-                        )
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Color(hexArgb(candidate)))
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    PickerField(
-                        label = "색상 코드",
-                        value = hexInput,
-                        modifier = Modifier.weight(1f),
-                        numeric = false
-                    ) { raw ->
-                        val cleaned = raw.trim().take(7)
-                        hexInput = cleaned
-                        ColorMath.normalizeHex(cleaned)?.let { n ->
-                            if (n != candidate) applyHex(n, syncHexField = false)
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    PickerField(
-                        label = "빨간색",
-                        value = rInput,
-                        modifier = Modifier.width(42.dp),
-                        numeric = true
-                    ) { raw ->
-                        rInput = raw.filter { it.isDigit() }.take(3)
-                        commitRgbInputs()
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    PickerField(
-                        label = "녹색",
-                        value = gInput,
-                        modifier = Modifier.width(42.dp),
-                        numeric = true
-                    ) { raw ->
-                        gInput = raw.filter { it.isDigit() }.take(3)
-                        commitRgbInputs()
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    PickerField(
-                        label = "파란색",
-                        value = bInput,
-                        modifier = Modifier.width(42.dp),
-                        numeric = true
-                    ) { raw ->
-                        bInput = raw.filter { it.isDigit() }.take(3)
-                        commitRgbInputs()
-                    }
-                }
-
-                // ── 최근에 사용한 색상 ──
-                Text(
-                    "최근에 사용한 색상",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = YeoColors.TextDim,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    for (i in 0 until ColorHistoryOps.MAX) {
-                        val hex = recent.getOrNull(i)
-                        if (hex != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(hexArgb(hex)))
-                                    .border(
-                                        if (candidate == hex) 2.5.dp else 1.dp,
-                                        if (candidate == hex) accent.base else YeoColors.Outline,
-                                        CircleShape
-                                    )
-                                    .clickable { applyHex(hex) }
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFF1F3F5))
-                                    .border(1.dp, YeoColors.Outline, CircleShape)
-                            )
-                        }
-                    }
-                }
-
-                // ── 취소 | 완료 ──
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("취소", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
-                    }
                     Box(
                         Modifier
-                            .width(1.dp)
-                            .height(22.dp)
-                            .background(YeoColors.Outline)
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(hexArgb(startHex)))
                     )
-                    TextButton(
-                        onClick = { onConfirm(candidate) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("완료", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent.ink)
+                    Box(
+                        Modifier
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(Color.White)
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(hexArgb(candidate)))
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                PickerField(
+                    label = "색상 코드",
+                    value = hexInput,
+                    modifier = Modifier.weight(1f),
+                    numeric = false
+                ) { raw ->
+                    val cleaned = ColorPickerOps.cleanHexDraft(raw)
+                    hexInput = cleaned
+                    ColorPickerOps.hexFromDraft(cleaned)?.let { n ->
+                        if (n != candidate) applyHex(n, syncHexField = false)
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                PickerField(
+                    label = "빨간색",
+                    value = rInput,
+                    modifier = Modifier.width(42.dp),
+                    numeric = true
+                ) { raw ->
+                    rInput = ColorPickerOps.cleanChannelDraft(raw)
+                    commitRgbInputs()
+                }
+                Spacer(Modifier.width(6.dp))
+                PickerField(
+                    label = "녹색",
+                    value = gInput,
+                    modifier = Modifier.width(42.dp),
+                    numeric = true
+                ) { raw ->
+                    gInput = ColorPickerOps.cleanChannelDraft(raw)
+                    commitRgbInputs()
+                }
+                Spacer(Modifier.width(6.dp))
+                PickerField(
+                    label = "파란색",
+                    value = bInput,
+                    modifier = Modifier.width(42.dp),
+                    numeric = true
+                ) { raw ->
+                    bInput = ColorPickerOps.cleanChannelDraft(raw)
+                    commitRgbInputs()
+                }
+            }
+
+            // ── 최근에 사용한 색상 ──
+            Text(
+                "최근에 사용한 색상",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YeoColors.TextDim,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (i in 0 until ColorHistoryOps.MAX) {
+                    val hex = recent.getOrNull(i)
+                    if (hex != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(hexArgb(hex)))
+                                .border(
+                                    if (candidate == hex) 2.5.dp else 1.dp,
+                                    if (candidate == hex) accent.base else YeoColors.Outline,
+                                    CircleShape
+                                )
+                                .clickable { applyHex(hex) }
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF1F3F5))
+                                .border(1.dp, YeoColors.Outline, CircleShape)
+                        )
                     }
                 }
             }
+
+            // ── 취소 | 완료 ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("취소", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                }
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(YeoColors.Outline)
+                )
+                TextButton(
+                    onClick = { onConfirm(candidate) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("완료", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent.ink)
+                }
+            }
+        }
+    }
+}
+
+/** 인앱 모달 공통 껍데기 — 스크림(탭하면 닫힘) + safeDrawing 안의 내용 영역. Activity 루트 Box 위에 그린다. */
+@Composable
+private fun InAppModalScaffold(
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    // 뒤로 가기 → 닫기
+    BackHandler(onBack = onDismiss)
+    // 바깥 스크림 — 탭하면 닫힌다
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x80000000))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+    )
+    // 내용 영역 — Activity 창의 safeDrawing(상태바·내비게이션 바·컷아웃·키보드) 안에서 가운데 정렬
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/** 인앱 모달 카드 — 흰 라운드 카드. 카드 안의 탭은 아래 스크림으로 넘어가지 않는다. */
+@Composable
+private fun ModalCard(
+    contentPadding: Dp = 18.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.White)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = contentPadding),
+        content = content
+    )
+}
+
+/** 히스토리 '전체 비우기' 확인 — v1.2.0 인앱 모달(예전 AlertDialog). */
+@Composable
+private fun ClearHistoryModal(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    InAppModalScaffold(onDismiss = onDismiss) {
+        ModalCard(contentPadding = 22.dp) {
+            Spacer(Modifier.height(22.dp))
+            Text(
+                "히스토리를 모두 비울까요?",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YeoColors.TextMain
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "변환된 텍스트 기록이 전부 지워지며 되돌릴 수 없어요.",
+                fontSize = 14.sp,
+                color = YeoColors.TextDim,
+                lineHeight = 20.sp
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("취소", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                }
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(YeoColors.Outline)
+                )
+                TextButton(onClick = onConfirm, modifier = Modifier.weight(1f)) {
+                    Text("전체 비우기", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YeoColors.Red)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -1554,7 +1664,7 @@ private fun HistoryAction(icon: ImageVector, label: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun ShareTargetDialog(
+private fun ShareTargetModal(
     text: String,
     recent: List<AppTarget>,
     recentCount: Int,
@@ -1565,16 +1675,17 @@ private fun ShareTargetDialog(
     // 캡슐 공유 줄·다이얼과 같은 순서: 클립보드(고정 첫 번째) → 최근 앱 → 기타(공유 시트)
     val chips = ShareRowOps.chips(recent, recentCount)
     val hasApps = chips.any { it is ShareChip.App }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        // v1.1.1: 다이얼로그 창이 edge-to-edge 여도 카드가 상태바·내비게이션 바에 닿지 않게 안전 영역 패딩을 둔다.
-        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-        title = { Text("어디로 보낼까요?", fontWeight = FontWeight.SemiBold) },
-        text = {
+    // v1.2.0: AlertDialog(별도 창) 대신 인앱 모달 — 3버튼 내비게이션 바·키보드 위 안전 영역을 Activity 창의 safeDrawing 으로 보장
+    InAppModalScaffold(onDismiss = onDismiss) {
+        ModalCard(contentPadding = 20.dp) {
+            Spacer(Modifier.height(20.dp))
+            Text("어디로 보낼까요?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+            Spacer(Modifier.height(6.dp))
             // 최근 앱을 10개까지 보여 주면 목록이 길어지므로, 남는 높이 안에서 스크롤되게 한다(닫기 버튼은 항상 보임).
             Column(
                 modifier = Modifier
-                    .widthIn(min = 240.dp)
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
             ) {
                 chips.forEach { chip ->
@@ -1642,11 +1753,17 @@ private fun ShareTargetDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("닫기", color = YeoColors.TextDim) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("닫기", fontSize = 15.sp, color = YeoColors.TextDim)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
-    )
+    }
 }
 
 @Composable
