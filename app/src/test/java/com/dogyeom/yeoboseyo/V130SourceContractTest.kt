@@ -51,10 +51,10 @@ class V130SourceContractTest {
     }
 
     @Test
-    fun `settings has spider drag toggle default on and codec is 13 fields`() {
+    fun `settings has spider drag toggle default on and codec is 15 fields`() {
         val code = codeOnly(appTarget)
         assertTrue("spiderDragEnabled 기본 ON", code.contains("val spiderDragEnabled: Boolean = true"))
-        assertTrue("SettingsCodec 13필드", code.contains("const val FIELD_COUNT = 13"))
+        assertTrue("SettingsCodec 15필드", code.contains("const val FIELD_COUNT = 15"))
         assertTrue("13번째 필드 인코딩", code.contains("if (v.spiderDragEnabled) 1 else 0"))
         assertTrue("12필드 이하 저장값은 기본 ON 복원", code.contains("p.getOrNull(12)?.toIntOrNull() ?: 1"))
     }
@@ -64,7 +64,7 @@ class V130SourceContractTest {
         val code = codeOnly(ui)
         val settingsTab = code.substring(code.indexOf("private fun SettingsTab("), code.indexOf("private fun ColorPickerModal("))
         assertTrue(settingsTab.contains("드래그 거미 웹 변신"))
-        assertTrue(settingsTab.contains("버블을 끌면 거미로 변신해 거미줄을 타고 이동해요"))
+        assertTrue(settingsTab.contains("버블을 끌면 타란툴라로 변신해 거미줄을 타고 이동해요"))
         assertTrue(settingsTab.contains("checked = settings.spiderDragEnabled"))
         assertTrue(settingsTab.contains("it.copy(spiderDragEnabled = on)"))
         // 기존 5초 꾹 누르기 스위치도 그대로
@@ -92,7 +92,7 @@ class V130SourceContractTest {
         // 컬러 타입 6 = RGBA (투명 배경)
         assertEquals(6, bytes[25].toInt())
         val v = codeOnly(view)
-        assertTrue("drawable 참조", v.contains("R.drawable.ic_bubble_spider"))
+        assertTrue("v1.5.0 타란툴라 스킨 drawable 참조", v.contains("R.drawable.ic_spider_redknee") && v.contains("R.drawable.ic_spider_sapphire"))
         assertTrue("원본 픽셀 그대로(밀도 스케일 없음)", v.contains("inScaled = false"))
     }
 
@@ -124,7 +124,7 @@ class V130SourceContractTest {
         val code = codeOnly(view)
         assertTrue(code.contains("private fun drawSpider("))
         val drawSpider = code.substring(code.indexOf("private fun drawSpider("), code.indexOf("private fun drawWeb("))
-        assertTrue(drawSpider.contains("canvas.rotate(spiderRotationDeg + spiderWobbleDeg)"))
+        assertTrue(drawSpider.contains("canvas.rotate(spiderRotationDeg + gaitTiltDeg)"))
         assertTrue(drawSpider.contains("SpiderWebGeometry.SPIDER_SIZE_FACTOR"))
         assertTrue(drawSpider.contains("SPIDER_START_SCALE + (1f - SPIDER_START_SCALE) * m"))
         assertTrue(drawSpider.contains("SpiderWebGeometry.SPIDER_PIVOT_X"))
@@ -146,9 +146,9 @@ class V130SourceContractTest {
         assertTrue("방사선 장력 quadratic", drawWeb.contains("webPath.quadTo(ctrlX[i], ctrlY[i], ex[i], ey[i])"))
         assertTrue("오목한 나선 quadratic", drawWeb.contains("webPath.quadTo("))
         assertTrue(drawWeb.contains("SpiderWebGeometry.RING_SAG"))
-        // v1.4.0: 선 두께 1.5~1.8dp + 어두운 받침(그림자) 이중 톤
-        assertTrue(code.contains("const val WEB_STROKE_DP = 1.6f"))
-        assertTrue(code.contains("const val WEB_SHADOW_EXTRA_DP = 1.0f"))
+        // v1.5.0: 선 두께 2.0dp + 어두운 받침(1.2dp, α 0.68) 이중 톤
+        assertTrue(code.contains("const val WEB_STROKE_DP = 2.0f"))
+        assertTrue(code.contains("const val WEB_SHADOW_EXTRA_DP = 1.2f"))
         assertTrue(code.contains("const val SILK_STROKE_DP = 1.4f"))
         // v1.4.0 실크 라인: 날아가는 동안에만 — 앵커 → 거미 팽팽한 직선
         val silk = code.substring(code.indexOf("private fun drawSilk("), code.indexOf("private fun drawSpider("))
@@ -164,18 +164,16 @@ class V130SourceContractTest {
     fun `geometry formulas live in pure SpiderWebGeometry`() {
         val code = codeOnly(spider)
         assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 2.2f"))
-        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.85f"))
+        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.96f"))
         assertTrue(code.contains("const val RADIAL_COUNT = 12"))
         assertTrue(code.contains("const val RING_COUNT = 8"))
         assertTrue(code.contains("const val WEB_FADE_SECONDS = 0.45f"))
-        assertTrue(code.contains("const val WOBBLE_DEG = 6f"))
         assertTrue(code.contains("fun dragProgress("))
         assertTrue(code.contains("fun webAlpha("))
         assertTrue(code.contains("fun webFade("))
         assertTrue(code.contains("fun morphBack("))
         assertTrue(code.contains("fun targetRotationDeg("))
         assertTrue(code.contains("fun smoothRotationDeg("))
-        assertTrue(code.contains("fun wobbleDeg("))
         assertTrue(code.contains("fun radialAngles360("))
         assertTrue(code.contains("fun webCenter("))
         assertTrue(code.contains("fun coverRadius("))
@@ -185,6 +183,7 @@ class V130SourceContractTest {
         assertTrue(code.contains("fun ringFractions("))
         assertTrue(code.contains("fun tensionControl("))
         assertTrue(code.contains("Math.toDegrees(atan2("))
+        assertTrue("v1.5.0 타란툴라 눈 방향 −90°", code.contains(".toFloat() - 90f"))
         assertFalse("안드로이드 의존 없는 순수 기하", code.contains("android."))
     }
 
@@ -263,16 +262,17 @@ class V130SourceContractTest {
         assertTrue(code.contains("SpiderWebGeometry.dragProgress(dist, r)"))
         assertTrue(code.contains("SpiderWebGeometry.targetRotationDeg("))
         assertTrue(code.contains("SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)"))
-        assertTrue(code.contains("SpiderWebGeometry.wobbleDeg(spiderWobbleTime)"))
-        assertTrue(code.contains("SpiderWebGeometry.webAlpha(spiderProgress) * webFade"))
+        assertTrue("v1.5.0 아장아장 걷기", code.contains("SpiderGait.tiltDeg(") && code.contains("SpiderGait.advancePhase("))
+        assertTrue(code.contains("SpiderWebGeometry.webAlpha(spiderProgress)"))
+        assertTrue(code.contains("if (enabledForWeb && active) webBase * webFade else 0f"))
         assertTrue(code.contains("SpiderWebGeometry.morphBack(spiderLandElapsed)"))
         assertTrue(code.contains("SpiderWebGeometry.webFade(spiderLandElapsed)"))
-        // 드래그 시작 기준점·벽 앵커 저장
+        // 드래그 시작 기준점·가장자리 앵커 저장
         assertTrue(code.contains("dragStartCx = cx"))
-        assertTrue(code.contains("webAnchorX = if (dockWall == DockWall.LEFT) 0f else sw.toFloat()"))
+        assertTrue(code.contains("val anchor = webAnchorForEdge(dockEdge, cx, cy, sw.toFloat(), sh.toFloat())"))
         assertTrue(code.contains("updateSpiderDrag(cx, cy, r)"))
         // 착지 순간 모핑 복귀·웹 페이드아웃 시작
-        assertTrue(code.contains("if (wallSnap.landed && spiderInFlight && !spiderLanded)"))
+        assertTrue(code.contains("if (spiderInFlight && !spiderLanded)"))
         assertTrue(code.contains("spiderLanded = true"))
         // 프레임 루프가 거미·웹 동안 계속 돈다
         val ensure = code.substring(code.indexOf("private fun ensureFrameLoop("), code.indexOf("private fun stepFrame("))
@@ -287,14 +287,14 @@ class V130SourceContractTest {
         assertTrue(update.contains("if (!spiderEnabled) return"))
         val syncSetting = code.substring(code.indexOf("private fun syncSpiderSetting("), code.indexOf("private fun stepSpider("))
         assertTrue(syncSetting.contains("metaballView?.setSpiderEnabled(on)"))
-        assertTrue(syncSetting.contains("if (!on) resetSpiderVisual()"))
+        assertTrue(syncSetting.contains("if (!on && !roamActive && !roamFading) resetSpiderVisual()"))
         assertTrue(code.contains("syncSpiderSetting(s.spiderDragEnabled)"))
         assertTrue(code.contains("spiderEnabled = s.spiderDragEnabled"))
         // 기존 제스처·물리 유지
         assertTrue(code.contains("FLAG_NOT_TOUCHABLE"))
-        assertTrue(code.contains("v.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)"))
+        assertTrue(code.contains("v.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)"))
         assertTrue(code.contains("metaballView?.setSpiderEnabled(on)"))
-        assertTrue(code.contains("v.setSpiderEnabled(spiderEnabled)"))
+        assertTrue(code.contains("v.setSpiderEnabled(spiderEnabled || roamVisual)"))
         assertTrue(code.contains("anchorX = webAnchorX"))
         assertTrue(code.contains("anchorY = webAnchorY"))
     }

@@ -1,15 +1,60 @@
-# 여보세요 (Yeoboseyo) v1.4.0
+# 여보세요 (Yeoboseyo) v1.5.0
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.4.0` (`versionCode 8`)
+- 버전: `1.5.0` (`versionCode 9`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.5.0 변경 사항
+
+> v1.4.0 실기기 사용 피드백 — **"타란툴라 좋아! 색만 좀 더 화려하게"**, **"걷는 효과 넣을 수 있어?"**, **"거미줄 조금만 더 짙게"**, **"심심할 때 그냥 혼자서 기어다니는 모드도 만들면 멍때리기 좋을 것 같은뎅??"**, **"혼자 산책 모드를 쉽게 켜고 끌수 있어?"**, **"아래 위에서 달라 붙게 해줘"**, **"던지는 방향을 붙도록. 지금은 수평 수준인것 같아"** — 를 모두 반영했습니다.
+
+### 1. 귀여운 타란툴라 스킨 2종 + 설정 선택 (`core/SpiderSkin.kt` · `drawable-nodpi/ic_spider_*.png` · `YeoboseyoUi.kt`)
+- **레드니(기본, `redknee`)** — 검은 몸에 주황·빨강 무릎 무늬 · **사파이어 블루(`sapphire`)** — 파랑·금색 무릎 무늬. 둘 다 512×512 투명 RGBA 비트맵을 `drawable-nodpi` 에 원본 그대로 넣었습니다.
+- 설정 탭 `드래그 거미 웹 변신` 카드 안에 **스킨 선택 칩 2개**(작은 미리보기 썸네일 + `레드니` / `사파이어 블루`, 선택 시 테마색 테두리)를 추가했습니다. `AppSettings.spiderSkin`(기본 레드니)으로 저장됩니다.
+- **눈 방향 보정**: 두 타란툴라 모두 **귀여운 눈이 이미지 아래(+Y)를 향하므로** 회전 공식을 `atan2(vy, vx) + 90°` → **`atan2(vy, vx) − 90°`** 로 바꿨습니다 — 오른쪽으로 이동하면 회전 −90° 로 눈이 정면 오른쪽을 봅니다. 단위 테스트가 회전 행렬로 눈 벡터가 이동 방향과 일치하는지 확인합니다.
+
+### 2. 아장아장 걷기 (Walking Gait) (`core/SpiderGait.kt` 신규 · `BubbleMetaballView.kt` · `FloatingBubbleService.kt`)
+- 이동 거리(dp)에 따라 누적되는 `walkPhase`(한 사이클 22dp, 빠른 드래그는 최대 22rad/s 로 제한) + 속도 비례 보행 에너지(`energy`) low-pass.
+- **좌우 교차 스쿼시·스트레치**: `scaleX = 1 + 0.065·sin(phase)·e`, `scaleY = 1 − 0.055·sin(phase)·e`
+- **통통 보행 틸트**: `tiltDeg = 10°·sin(phase/2)·e` — 속도가 빠를수록 경쾌하게, 멈추면 0° 로 부드럽게 수렴
+- **발걸음 바운스**: `bobDp = 1.6dp·|sin(phase)|·e` (수직 축으로 톡톡)
+- **가만히 멈추면** 1.5Hz 의 아주 은은한 호흡 맥동(±1.8%)만 남습니다.
+- 이동 중 진행 방향 뒤로 **아주 은은한 실크·발자국 점 2~3개**가 26dp 간격으로 떨어져 0.35초 동안 사라집니다(`FootprintTrail`, 최대 3개).
+
+### 3. 거미줄 조금 더 짙게 (`core/SpiderWeb.kt` · `BubbleMetaballView.kt`)
+- `WEB_MAX_ALPHA` `0.85 → 0.96`, 선 두께 `1.6dp → 2.0dp`, 어두운 받침 `+1.0dp → +1.2dp` · 받침 알파 `0.55 → 0.68` — 밝은/어두운 앱 위에서도 훨씬 선명한 🕸 거미줄.
+
+### 4. 혼자 산책 모드 (멍때리기 펫, 기본 OFF) + 빠른 토글 2가지 (`core/SpiderRoamController.kt` 신규 · 알림 · 다이얼)
+- 설정 탭 `드래그 거미 웹 변신` 카드 안 스위치 **`혼자 산책 모드 (멍때리기)`** — "켜 두면 가만히 있을 때 타란툴라가 거미줄 위를 혼자 슬슬 기어다니며 먹잇감을 쫓아가요" (기본 **OFF**).
+- 켜져 있고 평소 대기 상태(STT·다이얼·캡슐 미열림, 손 안 댐)일 때: 도킹 앵커 기준 **은은한 웹(α 0.50)** + **먹잇감 3~4마리**를 띄우고, 가장 가까운 먹잇감을 향해 **45~65dp/s** 로 부드럽게 곡선 회전(260°/s)하며 걸어가 **10dp 안에 오면 톡 잡아먹고**(+1/+2 팝업 · 15ms 진동) **1.2~2.5초 쉬었다가** 다음 먹잇감으로 이동합니다(잡은 만큼 보충 · 안전 영역 좌우 36dp · 상단 100dp · 하단 96dp).
+- **터치 보호**: 산책 중 타란툴라가 있는 자리로 **작은 터치 박스 창이 따라다녀** 어디서든 1탭 → 즉시 STT(물방울 도킹 자리로 복귀 후 `듣고 있어요…`), 길게(0.4초) → 다이얼, 드래그 → 사용자 드래그 우선(산책 취소), 스위치를 끄면 **즉시 물방울 도킹 복귀**. `FLAG_NOT_TOUCHABLE` 캔버스라 다른 앱 사용은 방해하지 않습니다.
+- **빠른 토글 ① 알림**: 상시 포그라운드 알림에 `산책 켜기` / `산책 끄기` 액션 버튼(`ACTION_TOGGLE_ROAM`) — 누르면 설정값을 뒤집고 알림 문구·버튼 라벨·산책 상태를 즉시 갱신합니다.
+- **빠른 토글 ② 다이얼**: 부채꼴 다이얼의 닫기 ✕ 정반대쪽에 **32dp 원형 산책 미니 버튼**(ON = 테마색 + 미니 타란툴라 글리프, OFF = 어두운 반투명) — 탭하면 즉시 토글 + 짧은 햅틱 + 다이얼이 닫힙니다(켜지면 바로 산책 시작).
+
+### 5. 좌·우·상·하 4방향 화면 가장자리 도킹 (`core/DockEdgeGeometry.kt` 신규 · `Metaball.kt` · `BubbleMetaballView.kt` · `RadialDial.kt`)
+- **`DockEdge { LEFT, RIGHT, TOP, BOTTOM }`** — 손을 뗀 위치에서 가장 가까운 4방향 가장자리로 스냅하고, 마지막 가장자리를 `AppPrefs` 별도 키 `dockEdge`(기본 RIGHT)에 저장합니다. 기존 좌우 도킹 저장값(bubbleX/Y)·설정도 그대로 호환됩니다.
+- **상·하 도킹 물방울**: 캔버스를 ±90° 회전한 로컬 프레임에서 **같은 접선 원호(G1) 곡선**을 그려 상단 벽에는 아래로 볼록, 하단 벽에는 위로 볼록한 물방울이 이음새 0% 그대로 녹아 붙습니다.
+- **안전 여백**: 상단은 상태바 + 카메라 펀치홀(디스플레이 컷아웃) 아래, 하단은 시스템 내비게이션 바 위 안쪽으로만 붙어 버튼을 가리지 않습니다.
+- **다이얼 4방향**: `DialSide { LEFT, RIGHT, UP, DOWN }` — 좌·우 벽은 기존 그대로, **상단 도킹은 아래쪽 반원(DOWN)**, **하단 도킹은 위쪽 반원(UP)** 으로 펼쳐집니다. 닫기 ✕·산책 미니 버튼은 부채꼴 축의 수직 양쪽(좌우 벽이면 위·아래, 상·하 벽이면 좌·우)에 놓여 어떤 칩과도 겹치지 않습니다(2~12개 전수 테스트).
+
+### 6. 던진 방향대로 직선 비행 스냅 (`DockEdgeGeometry.predictLanding` · `FloatingBubbleService.startWallSnap/stepWallSnap`)
+- `VelocityTracker` 의 `ACTION_UP` 속도 `(vx, vy)` 로 **던지기 임계값 420dp/s** 이상이면 출발 중심에서 속도 방향 반직선이 도킹 사각형의 네 변 중 **가장 먼저 만나는 교차점**을 계산해 그 가장자리·좌표에 착지합니다 — 오른쪽 위로 휙 던지면 실제 궤적이 먼저 닿는 곳(오른쪽 벽 상단 / 상단 벽 오른쪽)에 정확히 붙습니다.
+- 420dp/s 미만으로 가볍게 놓으면 현재 위치에서 가장 가까운 4방향 가장자리로 부드럽게 스냅합니다.
+- 비행은 출발점 → 착지점 **직선 + ease-out cubic** (`flightDuration` 0.14~0.42초) — x·y 가 함께 대각선으로 움직이고, 날아가는 동안에만 도착 가장자리 벽 접점 → 거미로 **팽팽한 실크 1가닥**이 그려집니다. 착지하면 스쿼시·스트레치 + 진동 + 모핑 복귀.
+
+### 7. 버전·검증
+- 버전 `1.5.0` (`versionCode 9`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`)
+- JVM 단위 테스트 **266건 전부 통과** (v1.4.0 214건 + v1.5.0 신규 52건: `DockEdgeDialTest` 6 · `DockEdgeGeometryTest` 12 · `SettingsV150CodecTest` 6 · `SpiderGaitTest` 8 · `SpiderRoamControllerTest` 7 · `V150SourceContractTest` 13)
+- `lintRelease` **오류 0건** (경고 16건 — 기존 범주 + `status_bar_height` 인셋 안내 1건 · 사용 안 하는 `ic_bubble_spider.png` 1건)
+- APK: `Yeoboseyo-v1.5.0.apk` — **1,691,547 bytes**, SHA-256 `c4a58f82dc883c9ee69b4ff809eec962ccc3ae281144ac2e87537197d56d6179`
+- 미리보기: `/workspace/tmp/yeoboseyo-v150-preview.png` (3컷: 레드니 + 짙은 웹 + 눈 방향 −90° / 사파이어 블루 + 아장아장 걷기 + 발자국 / 혼자 산책 모드)
 
 ## v1.4.0 변경 사항
 
@@ -267,14 +312,21 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 
 [버블을 가장자리에서 끌어떼기]
    └─ 벽에 붙어 필렛으로 녹아 있음 → 끌면 액체 다리가 늘어남(목 가늘어짐·부착 각도 모임)
-        ├─ 거미 변신(설정 ON, 기본): 드래그 거리/(R·2.2) 0→1 — 물방울+펄스가 크로스페이드+스케일로 거미로 변신,
-        │     · 거미 시각 중심은 손가락 밖 42~48dp(위쪽 우선 + 드래그 방향) · 드래그 방향 회전(low-pass) + ±6° 걷기 흔들림
-        │     · 360° 12가닥+오목 나선 8겹 풀 거미 웹이 화면 끝까지 펼쳐짐(α 0→0.85) · 거미 근처 가닥은 장력으로 휨
+        ├─ 거미 변신(설정 ON, 기본): 드래그 거리/(R·2.2) 0→1 — 물방울+펄스가 크로스페이드+스케일로 타란툴라로 변신,
+        │     · 타란툴라 시각 중심은 손가락 밖 42~48dp(위쪽 우선 + 드래그 방향) · 이동 방향 회전(atan2−90° — 눈이 앞을 봄) + 아장아장 걷기(스쿼시·틸트·바운스·발자국)
+        │     · 360° 12가닥+오목 나선 8겹 풀 거미 웹이 화면 끝까지 펼쳐짐(α 0→0.96 · 2.0dp) · 거미 근처 가닥은 장력으로 휨
         │     · 웹 교차점에 랜덤 먹잇감 4~5마리 — 거미 시각 중심으로 쓸어 담으면 +1/+2 팝업·상단 점수 배지·다 잡으면 3~4마리 리스폰
         │     · 드래그 중에는 꼬리 실크 없음
         └─ 벽~버블 간격 > 반지름 × 2.4: '톡' 끊김(두 박자 진동) + 몸이 탄성으로 원형 복귀 → 자유 드래그
-             └─ 손 떼면 속도 반영해 던진 쪽/가까운 벽으로 스프링 스냅 — 날아가는 동안에만 도착 벽 앵커로 팽팽한 실크 1가닥
-                  └─ 벽에 찰싹 붙는 순간: 거미→물방울 모핑 복귀(0.16초) · 거미 웹·먹잇감·배지 페이드아웃(0.45초) · 실크 사라짐
+             └─ 손을 떼면 VelocityTracker 속도가 420dp/s 이상이면 던진 방향 ray가 먼저 만나는 4방향 가장자리로, 아니면 가장 가까운 가장자리로
+                  → 직선 + ease-out cubic 비행(x·y 함께) — 날아가는 동안에만 도착 벽 접점으로 팽팽한 실크 1가닥
+                  └─ 가장자리에 찰싹 붙는 순간: 거미→물방울 모핑 복귀(0.16초) · 거미 웹·먹잇감·배지 페이드아웃(0.45초) · 실크 사라짐
+
+[혼자 산책 모드 (설정 ON, 기본 OFF)]
+   └─ 평소 대기 상태가 되면 도킹 앵커 기준 은은한 웹(α 0.50) + 먹잇감 3~4마리
+        ├─ 가장 가까운 먹잇감으로 45~65dp/s 아장아장 → 10dp 안에서 톡 잡아먹기(+1/+2 팝업) → 1.2~2.5초 휴식 → 다음 먹잇감
+        ├─ 타란툴라 자리로 터치 박스가 따라옴: 1탭 → 물방울 복귀 + STT · 길게(0.4초) → 다이얼 · 드래그 → 사용자 드래그 우선
+        └─ 빠른 토글: 알림 `산책 켜기/끄기` · 다이얼 미니 산책 버튼 — 끄면 즉시 물방울 도킹 복귀
 ```
 
 ## 주요 기능
@@ -282,15 +334,15 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 | 영역 | 내용 |
 |---|---|
 | 테마 컬러 | 기본 42번 차콜 그레이 `#1F2937`. 설정 › 테마 컬러 → One UI 스타일 2탭 피커(표준 50색 / 사용자 지정 2D 스펙트럼 + 밝기 + HEX·RGB 편집 + 최근 색 5개). 완료 즉시 버블·파형·다이얼·캡슐·앱 전체 반영 |
-| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이. **쫀득한 메타볼 버블**(벽 도킹 필렛 · 끌어떼면 액체 다리가 늘다 반지름×2.4에서 '톡' 끊김 · 놓으면 속도 반영 반대편/가까운 벽 스프링 스냅 + 착지 스쿼시·스트레치) — 전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스로 그리고 터치 타깃은 기존 버블 크기 창. **드래그하면 거미+거미 웹 변신**(ON/OFF, 기본 ON) · 드래그·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더, 1탭/길게(400ms)/**STT 중 1탭 → 다이얼 즉시**/**5초 꾹 누르면 설정 열기**(ON/OFF) |
-| 백그라운드 유지 | `FloatingBubbleService` 포그라운드 서비스(`foregroundServiceType="microphone"`), 상시 알림(끄기 액션 포함) |
+| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이. **쫀득한 메타볼 버블**(벽 도킹 필렛 · 끌어떼면 액체 다리가 늘다 반지름×2.4에서 '톡' 끊김 · 놓으면 **던진 방향 ray-to-edge 4방향(좌·우·상·하) 직선 ease-out 비행** + 착지 스쿼시·스트레치) — 전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스로 그리고 터치 타깃은 기존 버블 크기 창. **드래그하면 타란툴라+거미 웹 변신**(레드니 / 사파이어 블루 스킨 · 아장아장 걷기 · ON/OFF, 기본 ON) · **혼자 산책 모드(멍때리기, 기본 OFF)** · 드래그·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더, 1탭/길게(400ms)/**STT 중 1탭 → 다이얼 즉시**/**5초 꾹 누르면 설정 열기**(ON/OFF) |
+| 백그라운드 유지 | `FloatingBubbleService` 포그라운드 서비스(`foregroundServiceType="microphone"`), 상시 알림(**`산책 켜기/끄기` 빠른 토글** + 끄기 액션) |
 | 음성 인식 | `SpeechRecognizer` `ko-KR`, 부분 결과(실시간 표시), 파형은 `onRmsChanged` 반영, 오디오 미저장 |
-| 한 손 다이얼 | 반지름 93dp · 부채꼴 120~140° · 좌우 자동 반전 · 화면 경계 클램핑 · 칩 40dp(2단 38dp) · 7개 이상 2단(93/128dp) 겹침 방지 · **슬롯 라벨 없음(선택 항목만 부채꼴 위 이름 배지)** · 탭/드래그 선택 · 바깥 탭/✕ 닫기 · **뒤로가기 버튼으로 닫기** · **가운데 버블 탭 → 설정 바로 열기** · 가운데 텍스트 말풍선 |
+| 한 손 다이얼 | 반지름 93dp · 부채꼴 120~140° · **상·하 도킹이면 아래/위 반원 · 좌우 자동 반전** · 화면 경계 클램핑 · 칩 40dp(2단 38dp) · 7개 이상 2단(93/128dp) 겹침 방지 · **슬롯 라벨 없음(선택 항목만 부채꼴 위 이름 배지)** · **산책 ON/OFF 미니 버튼(32dp, ✕ 정반대)** · 탭/드래그 선택 · 바깥 탭/✕ 닫기 · **뒤로가기 버튼으로 닫기** · **가운데 버블 탭 → 설정 바로 열기** · 가운데 텍스트 말풍선 |
 | 하단 캡슐 모드 | v1.0.1과 동일: `클립보드`(고정 첫 번째) → 최근 앱 → `기타`, 내용이 화면 폭을 넘을 때만 가로 스크롤 |
 | 최근 공유 앱(MRU) | 직접 등록 없음. `기타` = `Intent.createChooser` + `ChooserResultReceiver`가 `EXTRA_CHOSEN_COMPONENT`를 받아 최근 순 저장(최대 10개 기억, 표시 1~10·기본 5) |
 | 직접 공유 | `ACTION_SEND`(`text/plain`)를 해당 컴포넌트/패키지로 호출. 실패 시 클립보드에 복사 + 앱 실행 또는 안내 토스트 |
 | 메인 화면 | 중립 회색 표면 + 현재 테마 포인트 색, `여보세요` 헤더(수화기·파형 심볼), 플로팅 버튼 스위치(위치 유지), 권한 배지 3종, 탭 2개(설정·히스토리), Edge-to-Edge. 컬러 피커·공유 대상·전체 비우기 확인은 모두 **Activity 루트 Box 위 인앱 모달**(BackHandler·스크림 탭·safeDrawing) |
-| 설정 | **테마 컬러**(인앱 모달 피커), **공유 UI 방식**, **다이얼 중심 버블 탭으로 설정 열기 · 버블 5초 꾹 눌러 설정 열기**, **드래그 거미 웹 변신**(+ `최고 기록: N점`), 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/STT 중 1탭/길게/5초/거미 웹 안내 포함) |
+| 설정 | **테마 컬러**(인앱 모달 피커), **공유 UI 방식**, **다이얼 중심 버블 탭으로 설정 열기 · 버블 5초 꾹 눌러 설정 열기**, **드래그 거미 웹 변신**(+ **타란툴라 스킨 선택 칩 2개** · **혼자 산책 모드 (멍때리기)** 스위치 · `최고 기록: N점`), 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/STT 중 1탭/길게/5초/거미 웹 안내 포함) |
 | 히스토리 | 최신순 최대 500건, 1탭 복사·공유(클립보드 → 최근 앱 → 기타)·삭제·전체 비우기 |
 
 ## 소스 구조
@@ -298,20 +350,24 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 ```
 app/src/main/java/com/dogyeom/yeoboseyo/
 ├─ core/                  (순수 Kotlin — JVM 단위 테스트 대상)
-│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled·spiderDragEnabled) · SettingsCodec(13필드, 7/8/11/12필드 하위호환)
+│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled·spiderDragEnabled·spiderSkin·spiderIdleRoamEnabled) · SettingsCodec(15필드, 7/8/11/12/13필드 하위호환)
 │  │                      · HistoryOps/Codec · BubbleGeometry · SharePlanner · ShareRowOps · ClipboardAction · RecognizerText
 │  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색·iconOnAccent #E8EAEE/자동 대비) · ColorHistoryOps · ShareUiMode
-│  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest·minChipGapDp·selectionBadgeCenter)
-│  ├─ SpiderWeb.kt        SpiderWebGeometry(v1.4.0 풀 웹 — dragProgress·webAlpha(최대 0.85)·webFade(0.45초)·morphBack·targetRotationDeg/smoothRotationDeg·wobbleDeg·webCenter(CENTER_BIAS 0.30)·coverRadius·radialAngles360(12)·ringFractions(8)·webRadiusAt·intersection·silkVisible·tensionControl) · SpiderOffsetGeometry(손가락 오프셋 42~48dp·targetOffsetDp·smooth·clampToScreen)
+│  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·4방향 좌우/상하 반전·경계 클램핑·7개+ 2단·hitTest·minChipGapDp·selectionBadgeCenter·closeBadgeCenter·roamBadgeCenter)
+│  ├─ SpiderSkin.kt       v1.5.0 타란툴라 스킨 2종 — REDKNEE(레드니, 기본) · SAPPHIRE(사파이어 블루) · fromKey
+│  ├─ SpiderGait.kt       v1.5.0 아장아장 걷기(순수) — SpiderGaitSpec(22dp 보행 · 스쿼시 ±6.5%/∓5.5% · 틸트 10° · 바운스 1.6dp · 호흡 1.5Hz · 발자국 0.35초/3개) · SpiderGait(advancePhase·energy·scaleX/Y·tiltDeg·bobDp·breathScale·footprintAlpha·pose) · FootprintTrail
+│  ├─ SpiderRoamController.kt v1.5.0 혼자 산책 모드(순수) — RoamPrey · RoamPhase(WALKING/EATING/RESTING) · RoamBoard · SpiderRoamSpec(먹잇감 3~4 · 45~65dp/s · 휴식 1.2~2.5초 · 웹 α 0.50 · 안전 36/100/96dp) · SpiderRoamController(start·update·pause·resume·stop·spawn)
+│  ├─ DockEdgeGeometry.kt v1.5.0 4방향 도킹 + 던지기 궤적(순수) — DockEdge(LEFT/RIGHT/TOP/BOTTOM) · DockBounds · DockLanding · RayHit · DockEdgeGeometry(bounds·nearestEdge·rayHit·predictLanding·flightDuration·easeOutCubic·flightProgress·flightX/Y·wallContact) — FLING_THRESHOLD_DP_S 420
+│  ├─ SpiderWeb.kt        SpiderWebGeometry(v1.5.0 풀 웹 — dragProgress·webAlpha(최대 0.96)·webFade(0.45초)·morphBack·targetRotationDeg(atan2−90°)/smoothRotationDeg·webCenter(CENTER_BIAS 0.30)·coverRadius·radialAngles360(12)·ringFractions(8)·webRadiusAt·intersection·silkVisible·tensionControl) · SpiderOffsetGeometry(손가락 오프셋 42~48dp·targetOffsetDp·smooth·clampToScreen)
 │  ├─ SpiderPreyGame.kt   v1.4.0 먹잇감 미니게임(순수) — PreyKind(FLY +1 · FIREFLY +2) · Prey · ScorePopup · SafeRect · WebBoard · SpiderPreySpec(스폰 4~5/리스폰 3~4 · 80dp · hitRadius R×1.15 · 팝업 0.6초) · SpiderPreyGame(spawnInitial·respawn·capture·update) · SpiderScoreOps
-│  ├─ Metaball.kt         MetaballGeometry(v1.2.1 접선 원호 도킹 ρ·h·θ — 중심 0.92R·필렛 0.92R·벽 접점 1.92R·부착각 90° — · 목 R→0.05R · 끊김 임계값 반지름×2.4 · stretchProgress)
-│  ├─ BubblePhysics.kt    SpringValue · SquashStretch(착지 스쿼시/스트레치·끊김 복귀) · WallSnapMotion(벽 스냅 스프링+착지 판정)
+│  ├─ Metaball.kt         MetaballGeometry(v1.2.1 접선 원호 도킹 ρ·h·θ — 중심 0.92R·필렛 0.92R·벽 접점 1.92R·부착각 90° — · 목 R→0.05R · 끊김 임계값 반지름×2.4 · stretchProgress) + v1.5.0 edgeFor·gapToEdge·blobForEdge·blobFromDistance(4방향)
+│  ├─ BubblePhysics.kt    SpringValue · SquashStretch(착지 스쿼시/스트레치·끊김 복귀) · WallSnapMotion(옛 벽 스냅 스프링 — v1.5.0 서비스는 직선 비행 사용)
 │  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
 │  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
-├─ data/                  AppPrefs(SharedPreferences — v1.4.0 spiderHighScore 키 추가) · AppRepository(Compose 상태 + 즉시 저장 — spiderHighScore·recordSpiderScore)
-├─ overlay/               FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소) · WaveformView · AppInfoLoader
-│                         ShareHelper · ChooserResultReceiver · NotificationHelper
-├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커)
+├─ data/                  AppPrefs(SharedPreferences — spiderHighScore · v1.5.0 dockEdge 키 추가) · AppRepository(Compose 상태 + 즉시 저장 — spiderHighScore·recordSpiderScore·dockEdge·recordDockEdge)
+├─ overlay/               FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·v1.5.0 4방향 도킹·직선 ease-out 비행·혼자 산책 모드·알림 토글·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 4방향 도킹 회전 프레임 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지 + 스킨 2종·걷기·발자국) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소 + 산책 미니 버튼) · WaveformView · AppInfoLoader
+│                         ShareHelper · ChooserResultReceiver · NotificationHelper(v1.5.0 산책 켜기/끄기 액션)
+├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커 + 스킨 선택 칩·산책 스위치)
 ├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
 └─ YeoboseyoApp.kt        Application 초기화
 
@@ -319,7 +375,9 @@ app/src/main/res/
 ├─ drawable/ic_launcher_foreground.xml   차콜 배경 위 흰색 수화기 + 음성 파형
 ├─ drawable/ic_brand_symbol.xml          헤더용 24dp 수화기 + 파형
 ├─ drawable/ic_dial_others.xml           다이얼 '기타' 점 아이콘
-├─ drawable-nodpi/ic_bubble_spider.png   v1.3.0 드래그 거미 에셋(512×512 RGBA, 원본 픽셀 그대로)
+├─ drawable-nodpi/ic_spider_redknee.png  v1.5.0 레드니 타란툴라(512×512 RGBA, 기본 스킨)
+├─ drawable-nodpi/ic_spider_sapphire.png v1.5.0 사파이어 블루 타란툴라(512×512 RGBA)
+├─ drawable-nodpi/ic_bubble_spider.png   v1.3.0 거미 에셋(호환용으로 유지·현재 미사용)
 └─ values/colors.xml                     bg #F5F6F8 · icon_bg #1F2937
 ```
 
@@ -333,34 +391,29 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **214건 전부 통과** (v1.3.0 181건 + v1.4.0 신규 33건 — `SpiderOffsetTest` 6 · `SpiderPreyGameTest` 9 · `V140SourceContractTest` 13 · `SpiderWebGeometryTest` +5)
-  - v1.4.0 신규: `SpiderOffsetTest` 6(기본 -44dp · 전 방향 크기 42~48dp·항상 위쪽 · 방향 성분 좌우/상하 · low-pass 수렴·오버슈트 없음 · 복귀 0.48초 · 화면 클램핑) ·
-    `SpiderPreyGameTest` 9(스폰 4~5마리 교차점·안전 영역·80dp·44dp 간격 · 세션당 1회 스폰 · hitRadius 포획·점수·팝업 · 파리 1점/반딧불 2점 · 다 잡으면 3~4마리 리스폰 · 팝업 0.6초 · 후보 없음 · 80dp 필터 · 최고 기록 max) ·
-    `V140SourceContractTest` 13(버전 8/1.4.0 · 풀 웹 기하 0.85·12·8·0.45·CENTER_BIAS · 화면 모서리까지 웹 렌더·이중 톤 두께 · 오프셋 기하 · 거미 translate(center+offset) · 서비스 오프셋 스무딩/복귀 · 비행 중에만 실크 · 먹잇감 순수 로직 스펙 · 웹→먹잇감→본체→배지→팝업 순서·그라디언트·"BEST" · 드래그 시작 스폰·시각 중심 포획·최고 기록 저장·15ms 틱 · 최고 기록 별도 저장·13필드 유지·설정 표시 · 다이얼 뒤로가기(KEYCODE_BACK·OnBackInvokedCallback·requestFocus) · 다이얼·캡슐 창 FLAG_NOT_FOCUSABLE 제거·버블은 유지) ·
-    `SpiderWebGeometryTest` 20(v1.3.0 15 + 풀 웹 12가닥 360° · 8겹 · 중심 편향 · coverRadius ≤ 대각선 · 반지름 성장 · 교차점 · silkVisible)
-  - v1.3.0 신규: `SettingsV130CodecTest` 7(spiderDragEnabled 기본 ON · 13필드 인코딩 · OFF 왕복 · v1.2.1 12필드/11·8·7필드 기본 ON · 잘못된 값 폴백) ·
-    `SpiderWebGeometryTest` 15(진행도 0→1 smoothstep·단조·클램프 · 웹 알파 0→0.50 · 페이드아웃 0.40초 · 모핑 복귀 0.16초 · 회전 목표 atan2+90° 정규화 · low-pass 수렴·오버슈트 없음·−180 이음선 최단 경로 · ±6° 2.4Hz 흔들림 · 방사 9가닥 대칭 · 나선 5겹 단조 · 장력 0/방향/한도/안전) ·
-    `RadialDialV130Test` 7(칩 40/38dp · 2~12개 가장자리 여백 ≥2.5dp · 칩-버블 비겹침 · 선택 배지가 부채꼴·버블·말풍선과 겹침 0 · 위 공간 없을 때 아래 폴백 · 배지 간격) ·
-    `V130SourceContractTest` 12(버전 7/1.3.0 · 13필드 토글 · 설정 스위치 문구 · 거미 에셋 512×512 RGBA/원본 디코드 · 평소 → 크로스페이드 변신 · 거미 회전+흔들림+스케일 · 웹 방사·나선·장력 quadratic·실크·두 겹 대비 · 순수 기하 상수 · 서비스 진행도/스무딩/착지 페이드/프레임 루프/OFF 배선 · 다이얼 중심 탭 설정 열기 · STT 중 탭 → 다이얼 · 라벨 제거+선택 배지만)
-  - 기존: `MetaballGeometryTest` 14(벽 판정·도킹 간격·끊김 임계값 2.4R·stretch 진행도·필렛/다리 파라미터 단조성·필렛 0~1 보정·해제 시 벽 선택) ·
-    `BubblePhysicsTest` 11(스프링 감쇠·언더댐핑 왕복·큰 dt 안정성 · `SquashStretch` 착지/끊김 복귀/보정 · `WallSnapMotion` 착지 1회·충격 속도·반대편 벽·조용한 착지) ·
-    `HoldToSettingsGestureTest` 8(400ms 다이얼 · 1~5초 링 선형 증가 · 5초 트리거 1회·소비 · 드래그 취소 · UP 취소 · OFF 시 링/트리거 비활성(다이얼 유지) · 공존 시나리오) ·
-    `SettingsV12CodecTest` 7(기본 ON · 12번째 필드 인코딩 · OFF 왕복 · v1.1.1 11필드/레거시 7·8필드 기본 ON · 잘못된 값 폴백) ·
-    `ColorPickerOpsTest` 5(#HEX/R/G/B 초안·범위 검증·최근 색 MRU·완료 즉시 반영+코덱 왕복·취소 유지) ·
-    `V12SourceContractTest` 9(별도 Dialog/AlertDialog 창 제거 · BackHandler/스크림 탭/safeDrawing/카드 탭 소비 · 완료 즉시 저장 배선 · 루트 Box 모달·설정 탭 전환 · 5초 토글 · 메타볼 FLAG_NOT_TOUCHABLE 분리 · 5초 트리거 배선 · 드래그 끊김/스쿼시 배선 · MainActivity 인텐트 처리)
-- Android Lint release: **오류 0건** (경고 13건 — 기존 범주: API 레벨 안내·내부 인셋 리소스(`navigation_bar_height` + v1.4.0 `status_bar_height`)·백업 규칙·불필요한 v26 폴더·GradleDependency 4건)
-- 릴리스 APK: `Yeoboseyo-v1.4.0.apk` (**1,306,611 bytes**, 약 1.31MB)
-  - SHA-256 `8a416d5b41d07f218b0e6648d3587a9c17042ac1e148bc9f487cfedc0b22605d`
+- JVM 단위 테스트 **266건 전부 통과** (v1.4.0 214건 + **v1.5.0 신규 52건** — `SpiderGaitTest` 8 · `SpiderRoamControllerTest` 7 · `DockEdgeGeometryTest` 12 · `DockEdgeDialTest` 6 · `SettingsV150CodecTest` 6 · `V150SourceContractTest` 13)
+  - v1.5.0 신규: `SpiderGaitTest` 8(거리 비례 walkPhase 누적·정지 유지·22rad/s 제한 · 스쿼시 +6.5%/−5.5% · 틸트 10° · 바운스 1.6dp · 속도 비례 에너지 low-pass · 1.5Hz 호흡 맥동 · 0.35초 발자국 알파 · FootprintTrail 간격/최대 3개/수명/clear) ·
+    `SpiderRoamControllerTest` 7(먹잇감 3~4마리 안전 영역 · 45~65dp/s 로 가장 가까운 먹잇감에 다가가 포획·팝업 · EATING 뒤 1.2~2.5초 휴식 후 다음 먹잇감·보충 · 1분 내내 안전 영역 유지 · pause/resume · stop 리셋 · 시작 클램핑) ·
+    `DockEdgeGeometryTest` 12(도킹 사각형 0.92R·상하 안전선 · 네 가장자리 최단 판정 · 약한 드롭 스냅+안전 인셋+엣지 클램핑 · 우상향/좌하향 대각선 ray 교차 · 수평/수직 ray · 420dp/s 임계값 · rayHit 경계 · ease-out cubic 직선 보간(x·y 함께) · 비행 시간 0.14~0.42초 · 벽 접점 · 상하 blobForEdge 접선 원호) ·
+    `DockEdgeDialTest` 6(4방향 다이얼 펼침 · 상→DOWN/하→UP 각도·좌우 반원 · 상하 팬 화면 안 · 닫기 ✕·산책 미니 버튼 4방향×2~12개 칩·버블·서로 겹침 0% · 반대 방향 배치 · 선택 배지 비겹침) ·
+    `SettingsV150CodecTest` 6(기본 레드니·산책 OFF · 14/15번째 필드 인코딩 · 왕복 · v1.4.0 13필드 하위호환 · 잘못된 스킨/값 폴백 · 기본 왕복) ·
+    `V150SourceContractTest` 13(버전 9/1.5.0 · 타란툴라 스킨 PNG 2장 512×512 RGBA · 스킨 선택 칩·뷰 로드 · 눈 방향 −90° · SpiderGait 순수 상수 · 뷰 걷기 변환·발자국 순서 · 더 짙은 웹 0.96/2.0/1.2/0.68 · 산책 상태머신 순수 스펙 · 서비스 산책 시작/종료/드래그 우선/터치박스 추적/웹 0.50/배지 숨김 · 알림 산책 켜기/끄기 액션 · 다이얼 32dp 미니 버튼 · DockEdgeGeometry·Metaball 4방향·서비스 직선 비행·dockEdge 저장 · 상하 도킹 회전 프레임 재사용)
+  - v1.4.0 (214건 기준): `SpiderOffsetTest` 6 · `SpiderPreyGameTest` 9 · `V140SourceContractTest` 13 · `SpiderWebGeometryTest` 20 · `SettingsV130CodecTest` 7 · `RadialDialV130Test` 7 · `V130SourceContractTest` 12 · `MetaballGeometryTest` 14 · `BubblePhysicsTest` 11 · `HoldToSettingsGestureTest` 8 · `SettingsV12CodecTest` 7 · `ColorPickerOpsTest` 5 · `V12SourceContractTest` 9 · `V121SourceContractTest` 5 · 기타 65건
+- Android Lint release: **오류 0건** (경고 16건 — 기존 범주 + `status_bar_height` 인셋 안내 1건 · 미사용 `ic_bubble_spider.png` 1건)
+- 릴리스 APK: `Yeoboseyo-v1.5.0.apk` (**1,691,547 bytes**, 약 1.69MB)
+  - SHA-256 `c4a58f82dc883c9ee69b4ff809eec962ccc3ae281144ac2e87537197d56d6179`
   - 서명: `apksigner verify` 통과(v2), 인증서 `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
-    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.3.0 과 동일 → 덮어쓰기 업데이트 가능)
+    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.4.0 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
-- 빌드 로그: `/workspace/tmp/yeoboseyo-v140-test.log`, `/workspace/tmp/yeoboseyo-v140-build.log`, `/workspace/tmp/yeoboseyo-v140-compile.log`
-- 미리보기: `/workspace/tmp/yeoboseyo-v140-preview.png` (풀 웹+먹잇감 / 손가락 밖 거미+포획+배지 / 비행 실크 3컷) · 이전 `/workspace/tmp/yeoboseyo-v130-preview.png`, `/workspace/tmp/yeoboseyo-v130-dial-preview.png` — 검증용 Python 미리보기, 앱에는 포함되지 않음
+- 빌드 로그: `/workspace/tmp/yeoboseyo-v150-test.log`, `/workspace/tmp/yeoboseyo-v150-lint.log`, `/workspace/tmp/yeoboseyo-v150-assemble.log`
+- 미리보기: `/workspace/tmp/yeoboseyo-v150-preview.png` (레드니 + 짙은 웹 + 눈 방향 / 사파이어 블루 + 아장아장 걷기 + 발자국 / 혼자 산책 모드 3컷) · 이전 `/workspace/tmp/yeoboseyo-v140-preview.png` — 검증용 Python 미리보기, 앱에는 포함되지 않음
+- 이전 v1.4.0 기준: 214건 전부 통과 · lint 경고 13건 · `Yeoboseyo-v1.4.0.apk` 1,306,611 bytes · SHA-256 `8a416d5b41d07f218b0e6648d3587a9c17042ac1e148bc9f487cfedc0b22605d`
 
 ## 설치 후 실기기에서 확인할 것
 
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 
+0. **🕷️ v1.5.0 타란툴라·걷기·짙은 웹·혼자 산책·4방향 도킹·던지는 방향**: ① 설정 › `드래그 거미 웹 변신` 카드에서 **타란툴라 스킨**을 `레드니` ↔ `사파이어 블루` 로 바꿔 보이고, 버블을 어느 방향으로 끌어도 **눈이 진행 방향을 정면으로** 보는지(오른쪽으로 끌면 눈이 오른쪽) · 아장아장 걷는 스쿼시·틸트·바운스와 발자국 점이 보이는지 · 거미줄이 예전보다 더 짙고 굵게(α 0.96 · 2.0dp) 보이는지 → ② **혼자 산책 모드 (멍때리기)** 스위치를 켜면 잠시 뒤 은은한 거미줄 위에 먹잇감 3~4마리가 생기고 타란툴라가 혼자 기어가 톡 잡아먹고 1.2~2.5초 쉬는지, 타란툴라를 1탭하면 하단 `듣고 있어요…` STT, 길게 누르면 다이얼, 드래그하면 그 자리에서 내가 끄는지, 스위치를 끄면 즉시 도킹 물방울로 돌아오는지 → ③ **알림**의 `산책 켜기/끄기` 버튼과 **다이얼**의 산책 미니 버튼(✕ 반대쪽 32dp)으로도 바로 켜고 꺼지는지 → ④ 버블을 화면 위·아래 가장자리로 끌어다 놓으면 **상단(상태바·펀치홀 아래)·하단(내비게이션 바 위)에 달라붙어** 위로/아래로 볼록한 물방울이 되고, 그 상태로 길게 누르면 다이얼이 **아래/위 반원**으로 펼쳐지며 ✕·산책 버튼이 겹치지 않는지 → ⑤ 오른쪽 위·왼쪽 아래 등 **대각선으로 휙 던지면** 실제 던진 방향의 벽으로 직선으로 날아가 찰싹 붙는지 확인합니다.
 0. **🕸️ v1.4.0 풀 거미줄·오프셋·먹잇감**: 버블을 끌면 거미줄이 도킹했던 벽 근처가 아니라 **화면 네 모서리 끝까지** 12가닥 × 8겹으로 선명하게(α 0.85) 펼쳐지는지 → 거미가 **손가락 바로 밑이 아니라 위쪽 42~48dp 앞**으로 기어나와 보이는지 → **끄는 동안에는 꼬리 실크가 없고** 손을 떼어 벽으로 날아갈 때만 도착 벽까지 팽팽한 실크가 이어지다 착지와 함께 사라지는지 → 웹 교차점에 파리(+1)·황금 반딧불(+2)이 4~5마리 앉아 있고 거미를 지나가게 하면 15ms 진동 + `+1/+2` 팝업 + 상단 `3 · BEST 12` 배지 점수가 오르고, 다 잡으면 3~4마리가 새 자리에 다시 생기는지 → 설정 › `드래그 거미 웹 변신` 카드 아래 `최고 기록: N점` 이 남고 앱을 꺼도 유지되는지 확인합니다. 토글을 끄면 거미·웹·먹잇감 모두 안 나와야 합니다.
 0-1. **뒤로가기 취소 (v1.4.0 버그 수정)**: 부채꼴 다이얼이 열린 상태에서 **시스템 뒤로가기(버튼/제스처)** 를 누르면 다이얼이 닫히는지(다른 앱이 뒤로 가거나 닫히지 않아야 함), `듣고 있어요…` 하단 캡슐·하단 공유 칩 캡슐도 뒤로가기로 닫히는지 확인합니다. 다이얼·캡슐이 닫혀 있을 때는 평소처럼 다른 앱의 뒤로가기가 정상 동작해야 하고, 키보드가 저절로 뜨지 않아야 합니다.
 0-2. **🕷️ v1.3.0 거미 웹 변신**: 버블을 가장자리에서 천천히 끌어당기면 물방울+펄스가 거미로 변하면서(30%쯤에서 반반 크로스페이드) 도킹했던 벽에서 거미줄이 퍼지고 점점 진해지는지 → 다 끌었을 때 매트 블랙 거미가 드래그 방향을 향해 움직이고 살짝 흔들리며 거미 근처 가닥이 휘는지 → 놓아서 벽에 착지하는 순간 거미가 물방울로 돌아오고 거미줄이 0.45초쯤에 걸쳐 사라지는지 확인합니다. 밝은 앱·어두운 앱 위 모두에서 보이는지 확인합니다.

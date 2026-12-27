@@ -9,10 +9,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * v1.3.0 드래그 거미 웹 변신 — 순수 기하·커브 테스트.
- *  - 변신 진행도(드래그 거리 / (R·2.2) smoothstep), 웹 알파, 페이드아웃·모핑 복귀 커브
- *  - 회전 목표 각도(atan2+90°), 최단 경로 low-pass 스무딩, ±6° 걷기 흔들림
- *  - 방사선 7~9가닥 · 오목 나선 4~6겹 비율, 장력 quadratic 제어점
+ * v1.3.0 → v1.5.0 드래그 거미 웹 변신 — 순수 기하·커브 테스트.
+ *  - 변신 진행도(드래그 거리 / (R·2.2) smoothstep), 웹 알파(최대 0.96), 페이드아웃·모핑 복귀 커브
+ *  - 회전 목표 각도(atan2 − 90° — 타란툴라는 눈이 아래(+Y)를 보므로), 최단 경로 low-pass 스무딩
+ *  - 방사선 12가닥 · 오목 나선 8겹 비율, 장력 quadratic 제어점
  */
 class SpiderWebGeometryTest {
 
@@ -51,10 +51,10 @@ class SpiderWebGeometryTest {
     }
 
     @Test
-    fun `web alpha rises from 0 to max between 0 point 80 and 0 point 85`() {
-        // v1.4.0: 투명도 낮춤 — 최대 알파 0.85 (요구 범위 0.80~0.85, 0.75 이상)
-        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA >= 0.75f)
-        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA in 0.80f..0.85f)
+    fun `web alpha rises from 0 to a darker max of 0 point 96`() {
+        // v1.5.0: "거미줄 조금만 더 짙게" — 최대 알파 0.85 → 0.96 (0.95 이상)
+        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA >= 0.95f)
+        assertEquals(0.96f, SpiderWebGeometry.WEB_MAX_ALPHA, 1e-6f)
         assertEquals(0f, SpiderWebGeometry.webAlpha(0f), 1e-6f)
         assertEquals(SpiderWebGeometry.WEB_MAX_ALPHA, SpiderWebGeometry.webAlpha(1f), 1e-6f)
         assertEquals(SpiderWebGeometry.WEB_MAX_ALPHA * 0.3f, SpiderWebGeometry.webAlpha(0.3f), 1e-5f)
@@ -91,14 +91,29 @@ class SpiderWebGeometryTest {
     // ── 회전 · 흔들림 ─────────────────────────────────────
 
     @Test
-    fun `target rotation faces drag direction with 90 degree sprite offset`() {
-        // 비트맵은 위쪽을 향함 → 오른쪽(0°)으로 끌면 +90°, 아래(90°)로 끌면 180°, 위(-90°)로 끌면 0°
-        assertEquals(90f, SpiderWebGeometry.targetRotationDeg(100f, 0f), 1e-3f)
-        assertEquals(180f, SpiderWebGeometry.targetRotationDeg(0f, 100f), 1e-3f)
-        assertEquals(0f, SpiderWebGeometry.targetRotationDeg(0f, -100f), 1e-3f)
-        assertEquals(-90f, SpiderWebGeometry.targetRotationDeg(-100f, 0f), 1e-3f)
-        assertEquals(135f, SpiderWebGeometry.targetRotationDeg(100f, 100f), 1e-3f)
+    fun `target rotation faces the movement direction minus 90 degrees for the eyes down tarantula`() {
+        // v1.5.0: 타란툴라 스킨은 귀여운 눈이 이미지 아래(+Y)를 향한다 → atan2(vy, vx) − 90°
+        // 오른쪽(0°)으로 끌면 −90°(아래를 보던 눈이 오른쪽을 봄), 아래(90°)로 끌면 0°(그대로 아래),
+        // 위(−90°)로 끌면 180°(거꾸로 — 눈이 위를 봄), 왼쪽(180°)으로 끌면 90°
+        assertEquals(-90f, SpiderWebGeometry.targetRotationDeg(100f, 0f), 1e-3f)
+        assertEquals(0f, SpiderWebGeometry.targetRotationDeg(0f, 100f), 1e-3f)
+        assertEquals(180f, SpiderWebGeometry.targetRotationDeg(0f, -100f), 1e-3f)
+        assertEquals(90f, SpiderWebGeometry.targetRotationDeg(-100f, 0f), 1e-3f)
+        assertEquals(-45f, SpiderWebGeometry.targetRotationDeg(100f, 100f), 1e-3f)
+        // 왼쪽 아래(135°)로 이동 → 45° 회전: 눈(0,1) → (−sin45, cos45) = 왼쪽 아래
+        assertEquals(45f, SpiderWebGeometry.targetRotationDeg(-100f, 100f), 1e-3f)
         assertEquals(0f, SpiderWebGeometry.targetRotationDeg(0f, 0f), 1e-6f)
+        // 눈(비트맵의 (0,+1))이 회전 뒤 정확히 이동 방향을 본다 — canvas 회전 행렬 검증
+        for ((vx, vy) in listOf(1f to 0f, 0f to 1f, -1f to 0f, 0f to -1f, 1f to 1f, -1f to -1f, 1f to -1f)) {
+            val deg = SpiderWebGeometry.targetRotationDeg(vx, vy)
+            val rad = Math.toRadians(deg.toDouble())
+            // canvas.rotate(θ): 화면 = (x·cosθ − y·sinθ, x·sinθ + y·cosθ); 로컬 눈 (0, 1) → (−sinθ, cosθ)
+            val ex = -kotlin.math.sin(rad).toFloat()
+            val ey = kotlin.math.cos(rad).toFloat()
+            val len = kotlin.math.hypot(vx.toDouble(), vy.toDouble()).toFloat()
+            assertEquals("vx=$vx vy=$vy eyeX", vx / len, ex, 1e-4f)
+            assertEquals("vx=$vx vy=$vy eyeY", vy / len, ey, 1e-4f)
+        }
     }
 
     @Test
@@ -141,17 +156,17 @@ class SpiderWebGeometryTest {
     }
 
     @Test
-    fun `wobble is a plus minus 6 degree sinusoid at 2 point 4 hz`() {
-        assertEquals(6f, SpiderWebGeometry.WOBBLE_DEG, 1e-6f)
-        assertEquals(0f, SpiderWebGeometry.wobbleDeg(0f), 1e-5f)
-        val quarter = 1f / (4f * SpiderWebGeometry.WOBBLE_HZ)
-        assertEquals(6f, SpiderWebGeometry.wobbleDeg(quarter), 1e-3f)
-        assertEquals(-6f, SpiderWebGeometry.wobbleDeg(quarter * 3f), 1e-3f)
-        assertEquals(0f, SpiderWebGeometry.wobbleDeg(1f / SpiderWebGeometry.WOBBLE_HZ), 1e-4f)
-        // 항상 ±6° 이내
+    fun `walking tilt replaces the old wobble as a plus minus 10 degree sinusoid driven by gait phase`() {
+        // v1.5.0: 걷기 흔들림은 SpiderGait 가 맡는다 — tiltDeg = 10° · sin(phase/2) · energy
+        assertEquals(10f, com.dogyeom.yeoboseyo.core.SpiderGaitSpec.TILT_DEG, 1e-6f)
+        assertEquals(0f, com.dogyeom.yeoboseyo.core.SpiderGait.tiltDeg(0f, 1f), 1e-5f)
+        val halfPi = (Math.PI / 2).toFloat()
+        assertEquals(10f, com.dogyeom.yeoboseyo.core.SpiderGait.tiltDeg(halfPi * 2f, 1f), 1e-3f)
+        assertEquals(-10f, com.dogyeom.yeoboseyo.core.SpiderGait.tiltDeg(halfPi * 2f * 3f, 1f), 1e-2f)
+        assertEquals(0f, com.dogyeom.yeoboseyo.core.SpiderGait.tiltDeg(halfPi, 0f), 1e-6f)
         for (i in 0..200) {
-            val w = SpiderWebGeometry.wobbleDeg(i * 0.0137f)
-            assertTrue(abs(w) <= SpiderWebGeometry.WOBBLE_DEG + 1e-4f)
+            val w = com.dogyeom.yeoboseyo.core.SpiderGait.tiltDeg(i * 0.0137f, 1f)
+            assertTrue(abs(w) <= com.dogyeom.yeoboseyo.core.SpiderGaitSpec.TILT_DEG + 1e-4f)
         }
     }
 

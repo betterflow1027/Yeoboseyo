@@ -10,15 +10,16 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * v1.4.0 드래그 거미 웹 변신 — 순수 기하·애니메이션 커브 (안드로이드 의존 없음).
+ * v1.4.0 → v1.5.0 드래그 거미 웹 변신 — 순수 기하·애니메이션 커브 (안드로이드 의존 없음).
  *
  *  - 물방울을 끌면 드래그 거리 `dragDist / (R · 2.2)` 를 0..1 로 클램프한 뒤 smoothstep 으로 이징해
- *    물방울+펄스 ↔ 거미 크로스페이드 진행도([dragProgress]) 로 쓴다.
- *  - 거미 웹 알파는 진행도 0 → [WEB_MAX_ALPHA](0.85) 로 진해지고, 착지 뒤 [WEB_FADE_SECONDS](0.45초)에
- *    걸쳐 [webFade] 로 스르륵 사라진다. 거미 → 물방울 모핑 복귀는 [MORPH_BACK_SECONDS](0.16초).
- *  - 거미는 드래그 방향([targetRotationDeg], 위쪽 기준 +90°)을 low-pass([smoothRotationDeg]) 로 따라가고,
- *    ±[WOBBLE_DEG](6°) 걷기 흔들림([wobbleDeg])을 더해 살아있는 움직임을 준다.
- *  - **v1.4.0 풀 🕸 웹**: 도킹 앵커를 화면 중앙 쪽으로 [CENTER_BIAS] 만큼 당긴 편향점([webCenter])을 중심으로
+ *    물방울+펄스 ↔ 타란툴라 크로스페이드 진행도([dragProgress]) 로 쓴다.
+ *  - 거미 웹 알파는 진행도 0 → [WEB_MAX_ALPHA](v1.5.0: 0.96 — 조금 더 짙게) 로 진해지고, 착지 뒤
+ *    [WEB_FADE_SECONDS](0.45초)에 걸쳐 [webFade] 로 스르륵 사라진다. 거미 → 물방울 모핑 복귀는 [MORPH_BACK_SECONDS](0.16초).
+ *  - 타란툴라(레드니·사파이어 블루)는 **눈이 이미지 아래쪽(+Y)을 향하므로** 이동 방향 ([targetRotationDeg])은
+ *    `atan2(vy, vx) − 90°` 로 회전한다. 방향은 low-pass([smoothRotationDeg]) 로 따라가고,
+ *    걷기 틸트·스쿼시·바운스는 [SpiderGait] 가 맡는다.
+ *  - **풀 🕸 웹**: 도킹 앵커를 화면 중앙 쪽으로 [CENTER_BIAS] 만큼 당긴 편향점([webCenter])을 중심으로
  *    방사선 [RADIAL_COUNT](12)가닥(360° 균등) + 오목한 동심 나선 [RING_COUNT](8)겹이 화면 네 모서리까지 닿는
  *    [coverRadius](≤ hypot(screenW, screenH)) 안에서 펼쳐진다. 거미와 가까운 가닥은 [tensionControl] 제어점으로
  *    살짝 장력 있게 휜다(quadratic bezier).
@@ -28,8 +29,8 @@ object SpiderWebGeometry {
     /** 변신 진행도 기준 거리 = 버블 반지름 × 이 값 (dragDist / (R · 2.2)). */
     const val DRAG_SPAN_FACTOR = 2.2f
 
-    /** 거미 웹 최대 알파 (v1.4.0: 0.50 → 0.85, 요구 범위 0.80~0.85). */
-    const val WEB_MAX_ALPHA = 0.85f
+    /** 거미 웹 최대 알파 (v1.5.0: 0.85 → 0.96 — "거미줄 조금만 더 짙게"). */
+    const val WEB_MAX_ALPHA = 0.96f
 
     /** 방사형 실 가닥 수 (360° 균등 12가닥 — 요구 범위 10~12). */
     const val RADIAL_COUNT = 12
@@ -51,12 +52,6 @@ object SpiderWebGeometry {
 
     /** 착지 순간 거미 → 물방울+펄스로 모핑 복귀하는 시간(초). */
     const val MORPH_BACK_SECONDS = 0.16f
-
-    /** 걷기 흔들림 진폭(도, ±6°). */
-    const val WOBBLE_DEG = 6f
-
-    /** 걷기 흔들림 주파수(Hz). */
-    const val WOBBLE_HZ = 2.4f
 
     /** 회전 low-pass 계수(1/s) — 급격히 떨리지 않고 따라간다. */
     const val ROTATION_RATE = 14f
@@ -116,13 +111,14 @@ object SpiderWebGeometry {
     // ── 회전 ────────────────────────────────────────────────
 
     /**
-     * 드래그 방향 성분 (vx, vy) → 거미 회전 각도(도).
-     * 비트맵은 위쪽(−90°)을 향하고 있으므로 `atan2(vy, vx) + 90°` 로 드래그 방향을 향하게 한다.
+     * 이동 방향 성분 (vx, vy) → 타란툴라 회전 각도(도).
+     * v1.5.0 타란툴라 스킨은 **귀여운 눈이 이미지 아래쪽(+Y)을 향하므로** `atan2(vy, vx) − 90°` 로
+     * 눈이 정면으로 이동 방향을 본다(오른쪽 이동 vx>0, vy=0 → −90° → 아래를 보던 눈이 오른쪽을 봄).
      * 결과는 −180..180 으로 정규화한다.
      */
     fun targetRotationDeg(vx: Float, vy: Float): Float {
         if (vx == 0f && vy == 0f) return 0f
-        val raw = Math.toDegrees(atan2(vy.toDouble(), vx.toDouble())).toFloat() + 90f
+        val raw = Math.toDegrees(atan2(vy.toDouble(), vx.toDouble())).toFloat() - 90f
         return normalizeDeg(raw)
     }
 
@@ -158,10 +154,6 @@ object SpiderWebGeometry {
         val next = currentDeg + angleDeltaDeg(currentDeg, targetDeg) * k
         return ((next + 540f) % 360f) - 180f
     }
-
-    /** 미세한 걷기 흔들림(도) — ±6° 사인파. */
-    fun wobbleDeg(timeSec: Float, phase: Float = 0f): Float =
-        WOBBLE_DEG * sin(6.2831853f * WOBBLE_HZ * timeSec + phase)
 
     // ── 풀 🕸 웹 기하 ───────────────────────────────────────
 

@@ -59,7 +59,8 @@ class V121SourceContractTest {
         // 단색 단일 Path 를 한 번에 — 테두리(rim/stroke) 를 따로 그리지 않는다
         assertFalse("도킹 본체에 테두리 stroke 가 남으면 안 된다", drawBody.contains("strokePaint"))
         assertFalse("strokePaint 필드가 남으면 안 된다", code.contains("strokePaint"))
-        assertEquals("본체 경로는 분기마다 drawPath 한 번씩만", 2, Regex("canvas\\.drawPath\\(blobPath, fillPaint\\)").findAll(drawBody).count())
+        // 본체 경로는 분기마다 drawPath 한 번씩만 — 자유 원 1 + 좌우 1 + 상 1 + 하 1 (v1.5.0 4방향 도킹)
+        assertEquals("본체 경로는 분기마다 drawPath 한 번씩만", 4, Regex("canvas\\.drawPath\\(blobPath, fillPaint\\)").findAll(drawBody).count())
         // 색·알파는 fillPaint 하나로
         assertTrue(drawBody.contains("fillPaint.color = accentColor"))
         assertTrue(drawBody.contains("canvas.drawPath(blobPath, fillPaint)"))
@@ -69,8 +70,8 @@ class V121SourceContractTest {
         assertTrue(docked.contains("path.arcTo("))
         assertTrue(docked.contains("bubbleSweep"))
         assertFalse(docked.contains("cubicTo"))
-        // 좌우 벽 모두 대칭으로 그린다
-        assertTrue(docked.contains("wall == DockWall.LEFT"))
+        // 좌우 벽 모두 대칭으로 그린다 (상·하는 같은 곡선을 ±90° 회전한 로컬 왼쪽 벽으로 그린다)
+        assertTrue(docked.contains("dockWall == DockWall.LEFT"))
         assertTrue(docked.contains("180f - theta"))
     }
 
@@ -110,17 +111,16 @@ class V121SourceContractTest {
         assertTrue(code.contains("MetaballGeometry.dockGapPx(r)"))
         // 저장된 위치 판정은 y 로 — 왼쪽 벽 도킹 x 는 -1px 안팎의 음수일 수 있다
         assertTrue(code.contains("if (s.bubbleY >= 0)"))
-        // 뷰 setDock 시그니처에서 도킹 간격 인자가 빠졌다(뷰가 중심·벽에서 직접 계산)
-        assertTrue(code.contains("v.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)"))
-        assertTrue(code.contains("mv.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)"))
-        // 스프링 스냅 중에도 도킹 목표 x(벽 밖 inset)까지 갈 수 있게 클램프 범위를 넓혔다
-        assertTrue(code.contains("val inset = dockInsetPx(lp.width)"))
-        assertTrue(code.contains("coerceIn(-inset, sw - lp.width + inset)"))
+        // 뷰 setDock 시그니처에서 도킹 간격 인자가 빠졌다(뷰가 중심·가장자리에서 직접 계산) — v1.5.0: 4방향 dockEdge
+        assertTrue(code.contains("v.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)"))
+        assertTrue(code.contains("mv.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)"))
+        // v1.5.0: 4방향 도킹 경계·던지기 궤적은 DockEdgeGeometry 가 맡는다
+        assertTrue(code.contains("val bounds = dockBounds(lp.width / 2f)"))
+        assertTrue(code.contains("DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)"))
         // 기존 물리·햅틱·2.4R 끊김은 그대로
         assertTrue(code.contains("MetaballGeometry.shouldSnapOff(gap, r)"))
         assertTrue(code.contains("vibrateSnap()"))
         assertTrue(code.contains("squash.snapBack()"))
-        assertTrue(code.contains("BubbleGeometry.targetWallForRelease(cx, vx, sw)"))
     }
 
     @Test

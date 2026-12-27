@@ -22,12 +22,15 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DialLayout
+import com.dogyeom.yeoboseyo.core.DialSide
 import com.dogyeom.yeoboseyo.core.DialSlot
 import com.dogyeom.yeoboseyo.core.RadialDialGeometry
 import com.dogyeom.yeoboseyo.core.ShareChip
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** 부채꼴 다이얼 위 한 항목(칩 + 라벨 + 아이콘). */
 data class DialEntry(
@@ -48,6 +51,10 @@ data class DialEntry(
  *  - **v1.4.0 뒤로가기로 취소**: 다이얼 창은 열려 있는 동안에만 포커스를 받고(서비스가 FLAG_NOT_FOCUSABLE 없이 띄움),
  *    `dispatchKeyEvent` 의 KEYCODE_BACK(ACTION_UP) · API 33+ [OnBackInvokedCallback] 으로 [dismissDial] → 다이얼을 닫는다.
  *    닫히면 창 자체가 removeView 되므로 평소엔 다른 앱의 키 입력·뒤로가기를 전혀 방해하지 않는다.
+ *  - **v1.5.0 4방향**: 상·하 도킹이면 부채꼴이 아래(DOWN)/위(UP) 반원으로 펼쳐지고, 닫기 ✕ 와 산책 ON/OFF 미니 버튼은
+ *    부채꼴 축의 수직 양쪽(좌우 벽이면 위·아래, 상·하 벽이면 좌·우)에 놓여 어떤 칩과도 겹치지 않는다.
+ *  - **v1.5.0 산책 미니 토글**: 닫기 ✕ 반대쪽 32dp 원형 버튼 — 탭하면 [onRoamTap] (혼자 산책 모드 즉시 ON/OFF).
+ *    ON = 테마색 + 미니 타란툴라 글리프, OFF = 어두운 반투명.
  *  - 가운데 버블 위에 인식된 텍스트 말풍선이 붙는다.
  */
 @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -59,14 +66,16 @@ class RadialDialView(
     message: String,
     private val onSelect: (Int) -> Unit,
     private val onDismiss: () -> Unit,
-    private val onCenterTap: () -> Unit = onDismiss
+    private val onCenterTap: () -> Unit = onDismiss,
+    /** v1.5.0: 혼자 산책 모드 현재 상태 — 미니 버튼 색 구분에 쓴다. */
+    roamEnabled: Boolean = false,
+    private val onRoamTap: () -> Unit = {}
 ) : View(context) {
 
     private companion object {
-        const val CLOSE_RADIUS_DP = 14f
-        const val CLOSE_TOUCH_DP = 22f
-        const val CLOSE_GAP_DP = 20f
-        const val GAP_DP = 8f
+        const val CLOSE_RADIUS_DP = RadialDialGeometry.CLOSE_RADIUS_DP
+        const val CLOSE_TOUCH_DP = RadialDialGeometry.CLOSE_TOUCH_DP
+        const val CLOSE_GAP_DP = RadialDialGeometry.CLOSE_GAP_DP
     }
 
     /** v1.4.0: API 33+ 예측형 뒤로가기 콜백 — 창에 붙는 동안만 등록한다. */
@@ -80,9 +89,11 @@ class RadialDialView(
 
     private var accent: Int = accentArgb
     private var messageText: String = message
+    private var roamOn: Boolean = roamEnabled
     private var highlighted = -1
     private var downOnClose = false
     private var downOnCenter = false
+    private var downOnRoam = false
     private var downOutside = false
 
     private val d: Float get() = resources.displayMetrics.density
@@ -163,20 +174,32 @@ class RadialDialView(
         return RectF(left, top, left + w, top + h)
     }
 
-    /** 닫기 ✕ 배지 중심 — 버블(또는 말풍선) 아래. */
+    /** 닫기 ✕ 배지 중심 — v1.5.0: 부채꼴 축의 수직 양쪽 중 한 쪽(좌우 벽이면 아래, 상·하 벽이면 오른쪽). */
     private fun closeBadgeCenter(): PointF {
-        val r = dp(CLOSE_RADIUS_DP)
         val bubble = speechBubbleRect()
-        val half = max(layout.bubbleRadiusPx, bubble?.height()?.div(2f) ?: 0f)
-        var y = layout.centerY + half + dp(CLOSE_GAP_DP) + r
-        y = y.coerceIn(dp(24f), (layout.screenH - dp(26f)).coerceAtLeast(dp(24f)))
-        val x = layout.centerX.coerceIn(dp(24f), (layout.screenW - dp(24f)).coerceAtLeast(dp(24f)))
+        val halfH = max(layout.bubbleRadiusPx, bubble?.height()?.div(2f) ?: 0f)
+        val halfW = max(layout.bubbleRadiusPx, bubble?.width()?.div(2f) ?: 0f)
+        val (x, y) = RadialDialGeometry.closeBadgeCenter(layout, d, halfH, halfW)
+        return PointF(x, y)
+    }
+
+    /** v1.5.0 산책 ON/OFF 미니 버튼 중심 — 닫기 ✕ 의 정반대쪽. */
+    private fun roamBadgeCenter(): PointF {
+        val bubble = speechBubbleRect()
+        val halfH = max(layout.bubbleRadiusPx, bubble?.height()?.div(2f) ?: 0f)
+        val halfW = max(layout.bubbleRadiusPx, bubble?.width()?.div(2f) ?: 0f)
+        val (x, y) = RadialDialGeometry.roamBadgeCenter(layout, d, halfH, halfW)
         return PointF(x, y)
     }
 
     private fun isOnClose(x: Float, y: Float): Boolean {
         val c = closeBadgeCenter()
         return hypot(x - c.x, y - c.y) <= dp(CLOSE_TOUCH_DP)
+    }
+
+    private fun isOnRoam(x: Float, y: Float): Boolean {
+        val c = roamBadgeCenter()
+        return hypot(x - c.x, y - c.y) <= dp(RadialDialGeometry.ROAM_TOUCH_DP)
     }
 
     private fun isOnCenter(x: Float, y: Float): Boolean =
@@ -194,6 +217,7 @@ class RadialDialView(
                 val hit = RadialDialGeometry.hitTest(layout, x, y, slop)
                 downOnClose = false
                 downOnCenter = false
+                downOnRoam = false
                 downOutside = false
                 highlighted = if (hit >= 0) hit else -1
                 if (hit < 0) {
@@ -202,6 +226,9 @@ class RadialDialView(
                         downOnCenter = true
                     } else if (isOnClose(x, y)) {
                         downOnClose = true
+                    } else if (isOnRoam(x, y)) {
+                        // v1.5.0: 산책 ON/OFF 미니 버튼
+                        downOnRoam = true
                     } else {
                         downOutside = RadialDialGeometry.isOutside(layout, x, y)
                     }
@@ -211,6 +238,10 @@ class RadialDialView(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (downOnClose) return true
+                if (downOnRoam) {
+                    if (!isOnRoam(x, y)) downOnRoam = false
+                    return true
+                }
                 if (downOnCenter) {
                     // 손가락이 중심 버블 밖으로 벗어나면 중심 탭 취소
                     if (!isOnCenter(x, y)) downOnCenter = false
@@ -232,18 +263,21 @@ class RadialDialView(
             }
             MotionEvent.ACTION_UP -> {
                 val hit = highlighted
-                val close = downOnClose || (!downOnCenter && isOnClose(x, y))
+                val close = downOnClose || (!downOnCenter && !downOnRoam && isOnClose(x, y))
                 val center = downOnCenter && isOnCenter(x, y)
+                val roam = downOnRoam && isOnRoam(x, y)
                 val outside = downOutside
                 highlighted = -1
                 downOnClose = false
                 downOnCenter = false
+                downOnRoam = false
                 downOutside = false
                 invalidate()
                 performClick()
                 when {
                     hit >= 0 -> onSelect(hit)
                     center -> onCenterTap()
+                    roam -> onRoamTap()
                     close -> onDismiss()
                     outside -> onDismiss()
                 }
@@ -253,6 +287,7 @@ class RadialDialView(
                 highlighted = -1
                 downOnClose = false
                 downOnCenter = false
+                downOnRoam = false
                 downOutside = false
                 invalidate()
                 return true
@@ -323,6 +358,7 @@ class RadialDialView(
         drawSlots(canvas)
         drawCenterBubble(canvas)
         drawCloseBadge(canvas)
+        drawRoamBadge(canvas)
         drawSpeechBubble(canvas)
         drawSelectionBadge(canvas)
     }
@@ -332,8 +368,9 @@ class RadialDialView(
         arcPaint.alpha = 200
         arcPaint.strokeWidth = dp(1.6f)
         arcPaint.pathEffect = DashPathEffect(floatArrayOf(dp(7f), dp(7f)), 0f)
-        val dirSign = if (layout.side == com.dogyeom.yeoboseyo.core.DialSide.LEFT) 1f else -1f
-        val centerAngle = if (layout.side == com.dogyeom.yeoboseyo.core.DialSide.LEFT) 180f else 0f
+        // v1.5.0 4방향: 펼침 방향(LEFT/RIGHT/UP/DOWN)에 맞는 중심 각도·부호
+        val dirSign = RadialDialGeometry.dirSignFor(layout.side)
+        val centerAngle = RadialDialGeometry.centerAngleFor(layout.side)
         val startAngle = centerAngle + dirSign * (layout.sweepDeg / 2f)
         val arcSweep = -dirSign * layout.sweepDeg
         val radiiDp = if (layout.twoRing) {
@@ -465,6 +502,48 @@ class RadialDialView(
         val fm = badgeTextPaint.fontMetrics
         val baseY = c.y - (fm.ascent + fm.descent) / 2f
         canvas.drawText("✕", c.x, baseY, badgeTextPaint)
+    }
+
+    /**
+     * v1.5.0 산책 ON/OFF 미니 버튼 — 32dp 원형.
+     *  - ON: 테마 포인트 색 배경 + 반짝이는 흰 테 — 미니 타란툴라 글리프.
+     *  - OFF: 어두운 반투명 배경 + 흰 테두리.
+     */
+    private fun drawRoamBadge(canvas: Canvas) {
+        val c = roamBadgeCenter()
+        val r = dp(RadialDialGeometry.ROAM_RADIUS_DP)
+        if (roamOn) {
+            circlePaint.color = 0x55000000
+            canvas.drawCircle(c.x, c.y + dp(1.5f), r + dp(2.5f), circlePaint)
+            circlePaint.color = accent
+            canvas.drawCircle(c.x, c.y, r, circlePaint)
+            ringPaint.color = Color.WHITE
+            ringPaint.strokeWidth = dp(2.4f)
+            canvas.drawCircle(c.x, c.y, r, ringPaint)
+        } else {
+            circlePaint.color = 0xCC111827.toInt()
+            canvas.drawCircle(c.x, c.y, r, circlePaint)
+            ringPaint.color = OverlayColors.White30
+            ringPaint.strokeWidth = dp(1.2f)
+            canvas.drawCircle(c.x, c.y, r, ringPaint)
+        }
+        // 미니 타란툴라 글리프 — 두흉부·복부 두 원 + 좌우 4쌍 다리
+        val glyph = if (roamOn) ColorMath.onAccent(accent) else Color.WHITE
+        circlePaint.color = glyph
+        canvas.drawCircle(c.x, c.y + dp(1.6f), dp(3.0f), circlePaint)
+        canvas.drawCircle(c.x, c.y - dp(2.6f), dp(2.2f), circlePaint)
+        ringPaint.color = glyph
+        ringPaint.strokeWidth = dp(1.2f)
+        for (sign in intArrayOf(-1, 1)) {
+            for (k in 0..3) {
+                val a = Math.toRadians((-62f + 42f * k).toDouble())
+                val lx = c.x + sign * dp(2.0f)
+                val ly = c.y + dp(1.0f) + (k - 1.5f) * dp(1.0f)
+                val ex = lx + sign * dp(5.4f) * cos(a).toFloat()
+                val ey = ly + dp(5.4f) * sin(a).toFloat()
+                canvas.drawLine(lx, ly, ex, ey, ringPaint)
+            }
+        }
     }
 
     private fun drawSpeechBubble(canvas: Canvas) {

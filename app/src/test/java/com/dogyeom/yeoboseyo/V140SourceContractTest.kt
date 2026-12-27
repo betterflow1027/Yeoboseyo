@@ -40,18 +40,18 @@ class V140SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is 1 point 4 point 0 with version code 8`() {
+    fun `version is bumped to 1 point 5 point 0 with version code 9`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 8"))
-        assertTrue(g.contains("versionName = \"1.4.0\""))
+        assertTrue(g.contains("versionCode = 9"))
+        assertTrue(g.contains("versionName = \"1.5.0\""))
     }
 
-    // ── 1) 풀 🕸 웹: 선명한 0.85 알파 · 360° 12가닥 · 8겹 · 화면 끝까지 ──
+    // ── 1) 풀 🕸 웹: 선명한 0.96 알파 · 360° 12가닥 · 8겹 · 화면 끝까지 ──
 
     @Test
-    fun `full web geometry covers the whole screen with 12 strands and 8 rings at alpha 0 point 85`() {
+    fun `full web geometry covers the whole screen with 12 strands and 8 rings at alpha 0 point 96`() {
         val code = codeOnly(spider)
-        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.85f"))
+        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.96f"))
         assertTrue(code.contains("const val RADIAL_COUNT = 12"))
         assertTrue(code.contains("const val RING_COUNT = 8"))
         assertTrue(code.contains("const val WEB_FADE_SECONDS = 0.45f"))
@@ -75,9 +75,9 @@ class V140SourceContractTest {
         assertTrue(drawWeb.contains("SpiderWebGeometry.ringFractions()"))
         // 링 8겹은 가닥 i → (i+1)%n 을 모두 이어 닫힌 고리를 이룬다(360° 풀 웹)
         assertTrue(drawWeb.contains("val next = (i + 1) % n"))
-        // 선 두께 1.6dp + 어두운 받침 1.0dp 이중 톤 (1.5~1.8dp 범위)
-        assertTrue(code.contains("const val WEB_STROKE_DP = 1.6f"))
-        assertTrue(code.contains("const val WEB_SHADOW_EXTRA_DP = 1.0f"))
+        // 선 두께 2.0dp + 어두운 받침 1.2dp 이중 톤 (v1.5.0: 조금 더 짙게)
+        assertTrue(code.contains("const val WEB_STROKE_DP = 2.0f"))
+        assertTrue(code.contains("const val WEB_SHADOW_EXTRA_DP = 1.2f"))
         assertTrue(drawWeb.contains("webPaint.strokeWidth = dp(WEB_STROKE_DP) + dp(WEB_SHADOW_EXTRA_DP)"))
         assertTrue(drawWeb.contains("webPaint.strokeWidth = dp(WEB_STROKE_DP)"))
         // 웹 중심 편향 전 앵커 기준 반지름이 화면 높이·폭에 맞춰진다(기존 0.62·높이 제한 제거)
@@ -106,7 +106,9 @@ class V140SourceContractTest {
         assertTrue(code.contains("private var spiderOffsetX: Float = 0f"))
         assertTrue(code.contains("private var spiderOffsetY: Float = 0f"))
         val drawSpider = code.substring(code.indexOf("private fun drawSpider("), code.indexOf("private fun drawWeb("))
-        assertTrue("거미는 손가락 중심 + 오프셋에 그린다", drawSpider.contains("canvas.translate(centerX + spiderOffsetX, centerY + spiderOffsetY)"))
+        assertTrue("거미는 손가락 중심 + 오프셋에 그린다", drawSpider.contains("val sx = centerX + spiderOffsetX"))
+        assertTrue(drawSpider.contains("val sy = centerY + spiderOffsetY"))
+        assertTrue(drawSpider.contains("canvas.translate(sx, sy - gaitBobPx)"))
         // 웹 장력 기준점도 거미의 시각적 중심
         val drawWeb = code.substring(code.indexOf("private fun drawWeb("), code.indexOf("private fun drawPrey("))
         assertTrue(drawWeb.contains("val sx = centerX + spiderOffsetX"))
@@ -137,11 +139,12 @@ class V140SourceContractTest {
         assertTrue(silk.contains("silkPath.lineTo(sx, sy)"))
         val serviceCode = codeOnly(service)
         assertTrue(serviceCode.contains("SpiderWebGeometry.silkVisible(spiderDragging, spiderInFlight, spiderLanded)"))
-        // 날아가기 시작할 때 앵커를 잡고 silkVisible = true
+        // 날아가기 시작할 때 앵커를 잡고 silkVisible = flightActive
         val snap = serviceCode.substring(serviceCode.indexOf("private fun startWallSnap("), serviceCode.indexOf("private fun stepWallSnap("))
-        assertTrue(snap.contains("silkVisible = true"))
-        assertTrue(snap.contains("silkAnchorX = if (wall == DockWall.LEFT) 0f else sw.toFloat()"))
-        assertTrue(snap.contains("silkAnchorY = snapped.second + size / 2f"))
+        assertTrue(snap.contains("silkVisible = flightActive"))
+        assertTrue(snap.contains("val contact = DockEdgeGeometry.wallContact(landing.edge, landing.centerX, landing.centerY, bounds)"))
+        assertTrue(snap.contains("silkAnchorX = contact.first"))
+        assertTrue(snap.contains("silkAnchorY = contact.second"))
         // 착지하면 사라진다
         val step = serviceCode.substring(serviceCode.indexOf("private fun stepWallSnap("), serviceCode.indexOf("private fun finishWallSnap("))
         assertTrue(step.contains("silkVisible = false"))
@@ -229,9 +232,9 @@ class V140SourceContractTest {
         assertTrue(r.contains("fun recordSpiderScore(context: Context? = null, score: Int): Int"))
         assertTrue(r.contains("SpiderScoreOps.record(_spiderHighScore.value, score)"))
         assertTrue(r.contains("p.saveSpiderHighScore(next)"))
-        // 기존 설정 13필드 인코딩은 그대로 (하위 호환)
+        // 기존 설정 인코딩은 하위 호환 (v1.5.0: 15필드)
         val a = codeOnly(appTarget)
-        assertTrue(a.contains("const val FIELD_COUNT = 13"))
+        assertTrue(a.contains("const val FIELD_COUNT = 15"))
         assertFalse("SettingsCodec 에 최고 기록 필드를 얹지 않는다", a.contains("spiderHighScore"))
         val uiCode = codeOnly(ui)
         val settingsTab = uiCode.substring(uiCode.indexOf("private fun SettingsTab("), uiCode.indexOf("private fun ColorPickerModal("))

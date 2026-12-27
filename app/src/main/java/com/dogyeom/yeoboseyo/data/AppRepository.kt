@@ -5,6 +5,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.HistoryOps
 import com.dogyeom.yeoboseyo.core.HistoryEntry
 import com.dogyeom.yeoboseyo.core.MruOps
@@ -23,11 +24,14 @@ object AppRepository {
     private val _history = mutableStateOf<List<HistoryEntry>>(emptyList())
     /** v1.4.0: 거미줄 먹잇감 미니게임 최고 기록(점) — 설정 13필드와 별개로 SharedPreferences 에 저장. */
     private val _spiderHighScore = mutableStateOf(0)
+    /** v1.5.0: 마지막으로 붙었던 화면 가장자리(좌·우·상·하) — 별도 키, 기본 RIGHT. */
+    private val _dockEdge = mutableStateOf(DockEdge.RIGHT)
 
     val settings: State<AppSettings> get() = _settings
     val recent: State<List<AppTarget>> get() = _recent
     val history: State<List<HistoryEntry>> get() = _history
     val spiderHighScore: State<Int> get() = _spiderHighScore
+    val dockEdge: State<DockEdge> get() = _dockEdge
 
     @Synchronized
     fun init(context: Context) {
@@ -38,6 +42,7 @@ object AppRepository {
         _recent.value = p.loadRecent()
         _history.value = p.loadHistory()
         _spiderHighScore.value = p.loadSpiderHighScore()
+        _dockEdge.value = p.loadDockEdge()
     }
 
     private fun requirePrefs(context: Context? = null): AppPrefs {
@@ -53,6 +58,15 @@ object AppRepository {
         _recent.value = p.loadRecent()
         _history.value = p.loadHistory()
         _spiderHighScore.value = p.loadSpiderHighScore()
+        _dockEdge.value = p.loadDockEdge()
+    }
+
+    /** v1.5.0: 버블이 붙은 화면 가장자리를 기억한다(좌·우·상·하). */
+    fun recordDockEdge(context: Context? = null, edge: DockEdge) {
+        val p = requirePrefs(context)
+        if (_dockEdge.value == edge) return
+        _dockEdge.value = edge
+        p.saveDockEdge(edge)
     }
 
     /** v1.4.0: 이번 드래그 점수가 최고 기록을 넘으면 갱신·저장한다. 반환: 갱신된 최고 기록. */

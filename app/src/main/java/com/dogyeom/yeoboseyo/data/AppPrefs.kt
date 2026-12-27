@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.HistoryCodec
 import com.dogyeom.yeoboseyo.core.HistoryEntry
 import com.dogyeom.yeoboseyo.core.MruOps
@@ -40,10 +41,18 @@ class AppPrefs(context: Context) {
         sp.edit().putInt(KEY_SPIDER_HIGH_SCORE, score.coerceAtLeast(0)).apply()
     }
 
+    /** v1.5.0: 마지막으로 붙었던 화면 가장자리(좌·우·상·하) — 저장값이 없으면 안전한 기본값 RIGHT. */
+    fun loadDockEdge(): DockEdge = DockEdge.fromKey(sp.getString(KEY_DOCK_EDGE, null)) ?: DockEdge.RIGHT
+
+    fun saveDockEdge(edge: DockEdge) {
+        sp.edit().putString(KEY_DOCK_EDGE, edge.name).apply()
+    }
+
     companion object {
         const val KEY_SETTINGS = "settings"
         const val KEY_RECENT = "recent"
         const val KEY_HISTORY = "history"
         const val KEY_SPIDER_HIGH_SCORE = "spiderHighScore"
+        const val KEY_DOCK_EDGE = "dockEdge"
     }
 }

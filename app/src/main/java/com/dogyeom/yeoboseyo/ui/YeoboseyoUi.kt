@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -108,6 +109,7 @@ import com.dogyeom.yeoboseyo.core.MruOps
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.SpiderSkin
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppRepository
 import com.dogyeom.yeoboseyo.overlay.AppInfoLoader
@@ -604,7 +606,7 @@ private fun SettingsTab(
 
         Spacer(Modifier.height(10.dp))
 
-        // ── v1.3.0: 드래그 거미 웹 변신 (+ v1.4.0 최고 기록) ──
+        // ── v1.3.0: 드래그 거미 웹 변신 (+ v1.4.0 최고 기록 + v1.5.0 타란툴라 스킨·혼자 산책 모드) ──
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
@@ -615,7 +617,7 @@ private fun SettingsTab(
                         Text("드래그 거미 웹 변신", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "버블을 끌면 거미로 변신해 거미줄을 타고 이동해요",
+                            "버블을 끌면 타란툴라로 변신해 거미줄을 타고 이동해요",
                             fontSize = 12.sp,
                             color = YeoColors.TextDim,
                             lineHeight = 17.sp
@@ -626,6 +628,83 @@ private fun SettingsTab(
                         checked = settings.spiderDragEnabled,
                         onCheckedChange = { on ->
                             AppRepository.updateSettings(context) { it.copy(spiderDragEnabled = on) }
+                        },
+                        colors = accentSwitchColors()
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                // ── v1.5.0: 귀여운 타란툴라 스킨 선택 칩 2개(작은 미리보기 썸네일 포함) ──
+                Text(
+                    "타란툴라 스킨",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YeoColors.TextDim
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (skin in SpiderSkin.entries) {
+                        val selected = settings.spiderSkin == skin
+                        val previewId = when (skin) {
+                            SpiderSkin.REDKNEE -> R.drawable.ic_spider_redknee
+                            SpiderSkin.SAPPHIRE -> R.drawable.ic_spider_sapphire
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) accent.soft else YeoColors.SurfaceAlt)
+                                .border(
+                                    if (selected) 1.5.dp else 1.dp,
+                                    if (selected) accent.base else YeoColors.Outline,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    AppRepository.updateSettings(context) { it.copy(spiderSkin = skin) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = previewId),
+                                contentDescription = skin.label,
+                                modifier = Modifier.size(30.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                skin.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) accent.ink else YeoColors.TextMain,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) — 기본 OFF ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("혼자 산책 모드 (멍때리기)", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "켜 두면 가만히 있을 때 타란툴라가 거미줄 위를 혼자 슬슬 기어다니며 먹잇감을 쫓아가요",
+                            fontSize = 12.sp,
+                            color = YeoColors.TextDim,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.spiderIdleRoamEnabled,
+                        onCheckedChange = { on ->
+                            AppRepository.updateSettings(context) { it.copy(spiderIdleRoamEnabled = on) }
                         },
                         colors = accentSwitchColors()
                     )

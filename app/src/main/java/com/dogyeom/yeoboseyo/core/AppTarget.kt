@@ -82,7 +82,11 @@ data class AppSettings(
     /** 1.2.0 버블을 5초 동안 꾹 누르면 앱 설정 화면을 연다(기본 ON). */
     val longPressSettingsEnabled: Boolean = true,
     /** 1.3.0 버블을 끌면 물방울이 거미로 변신해 거미줄을 타고 이동한다(기본 ON). OFF면 v1.2.1 물방울 그대로. */
-    val spiderDragEnabled: Boolean = true
+    val spiderDragEnabled: Boolean = true,
+    /** 1.5.0 타란툴라 스킨 — 레드니(기본) / 사파이어 블루. */
+    val spiderSkin: SpiderSkin = SpiderSkin.DEFAULT,
+    /** 1.5.0 혼자 산책 모드(멍때리기 펫) — 기본 OFF. 평소 업무·타이핑을 방해하지 않는다. */
+    val spiderIdleRoamEnabled: Boolean = false
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
@@ -101,8 +105,11 @@ data class AppSettings(
 }
 
 object SettingsCodec {
-    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: +3필드 = 11 → 1.2.0: +1필드 = 12 → 1.3.0: spiderDragEnabled 추가 = 13). */
-    const val FIELD_COUNT = 13
+    /**
+     * 현재 저장 필드 수(1.0.1: 8 → 1.1.0: 11 → 1.2.0: 12 → 1.3.0: 13 → v1.5.0: spiderSkin·spiderIdleRoamEnabled 추가 = 15).
+     * 기존 7~13필드 저장값은 새 필드를 기본값(레드니 · 산책 OFF)으로 안전 복원한다.
+     */
+    const val FIELD_COUNT = 15
 
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
@@ -116,7 +123,9 @@ object SettingsCodec {
             v.shareUiMode.token,
             v.recentColorHexes.joinToString(","),
             if (v.longPressSettingsEnabled) 1 else 0,
-            if (v.spiderDragEnabled) 1 else 0
+            if (v.spiderDragEnabled) 1 else 0,
+            v.spiderSkin.key,
+            if (v.spiderIdleRoamEnabled) 1 else 0
         ).joinToString("|")
     }
 
@@ -144,7 +153,11 @@ object SettingsCodec {
             // v1.1.1 이하 저장값(11필드)에는 이 필드가 없음 → 기본 ON(true)으로 안전 복원
             longPressSettingsEnabled = (p.getOrNull(11)?.toIntOrNull() ?: 1) != 0,
             // v1.2.1 이하 저장값(7·8·11·12필드)에는 이 필드가 없음 → 기본 ON(true)으로 안전 복원
-            spiderDragEnabled = (p.getOrNull(12)?.toIntOrNull() ?: 1) != 0
+            spiderDragEnabled = (p.getOrNull(12)?.toIntOrNull() ?: 1) != 0,
+            // v1.4.0 이하 저장값(≤13필드)에는 이 필드가 없음 → 기본 레드니로 안전 복원
+            spiderSkin = SpiderSkin.fromKey(p.getOrNull(13)),
+            // v1.4.0 이하 저장값(≤13필드)에는 이 필드가 없음 → 기본 OFF(false) — 평소엔 산책하지 않는다
+            spiderIdleRoamEnabled = (p.getOrNull(14)?.toIntOrNull() ?: 0) != 0
         ).sanitized()
     }
 }

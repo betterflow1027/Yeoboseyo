@@ -63,9 +63,58 @@ object MetaballGeometry {
     /** 화면 가장자리 1px 틈을 막기 위한 벽 바깥 넘침(px). */
     const val OVERHANG_PX = 2f
 
-    /** 버블 중심 x 가 화면 어느 쪽 절반인지로 가까운 벽을 정한다. */
+    /** 버블 중심 x 가 화면 어느 쪽 절반인지로 가까운 벽을 정한다(좌우 2방향 시절 API — 호환 유지). */
     fun wallFor(centerX: Float, screenW: Float): DockWall =
         if (centerX < screenW / 2f) DockWall.LEFT else DockWall.RIGHT
+
+    /** v1.5.0: 4방향(좌·우·상·하) 중 현재 버블 중심에서 가장 가까운 화면 가장자리. */
+    fun edgeFor(
+        centerX: Float,
+        centerY: Float,
+        screenW: Float,
+        screenH: Float,
+        topSafePx: Float = 0f,
+        bottomSafePx: Float = 0f
+    ): DockEdge {
+        val dLeft = centerX
+        val dRight = screenW - centerX
+        val dTop = centerY - topSafePx
+        val dBottom = (screenH - bottomSafePx) - centerY
+        var best = DockEdge.RIGHT
+        var bestDist = dRight
+        if (dLeft < bestDist) { best = DockEdge.LEFT; bestDist = dLeft }
+        if (dTop < bestDist) { best = DockEdge.TOP; bestDist = dTop }
+        if (dBottom < bestDist) best = DockEdge.BOTTOM
+        return best
+    }
+
+    /** v1.5.0: 가장자리까지의 거리(중심 → 벽 기준선, px). 상·하는 안전 여백을 기준선으로 본다. */
+    fun distanceToEdge(
+        edge: DockEdge,
+        centerX: Float,
+        centerY: Float,
+        screenW: Float,
+        screenH: Float,
+        topSafePx: Float = 0f,
+        bottomSafePx: Float = 0f
+    ): Float = when (edge) {
+        DockEdge.LEFT -> centerX
+        DockEdge.RIGHT -> screenW - centerX
+        DockEdge.TOP -> centerY - topSafePx
+        DockEdge.BOTTOM -> (screenH - bottomSafePx) - centerY
+    }
+
+    /** v1.5.0: 가장자리에서 버블 가장자리까지의 간격(px). 도킹 상태면 [dockGapPx](음수)와 같다. */
+    fun gapToEdge(
+        edge: DockEdge,
+        centerX: Float,
+        centerY: Float,
+        radius: Float,
+        screenW: Float,
+        screenH: Float,
+        topSafePx: Float = 0f,
+        bottomSafePx: Float = 0f
+    ): Float = distanceToEdge(edge, centerX, centerY, screenW, screenH, topSafePx, bottomSafePx) - radius
 
     /** 벽에서 버블 가장자리까지의 간격(px). 도킹 상태면 [dockGapPx](음수)와 같다. */
     fun gapToWall(centerX: Float, radius: Float, wall: DockWall, screenW: Float): Float =
@@ -124,13 +173,47 @@ object MetaballGeometry {
         stretch: Float,
         fillet: Float = 1f
     ): DockBlob {
-        val p = stretch.coerceIn(0f, 1f)
-        val f = fillet.coerceIn(0f, 1f)
         val dRaw = when (wall) {
             DockWall.LEFT -> centerX
             DockWall.RIGHT -> screenW - centerX
         }
-        val d = dRaw.coerceAtLeast(radius * MIN_CENTER_FACTOR)
+        return blobFromDistance(dRaw, radius, wall, stretch, fillet)
+    }
+
+    /**
+     * v1.5.0 4방향 도킹 물방울 — [edge] 가장자리 기준으로 [blobFromDistance] 를 계산한다.
+     *  - 상(TOP)·하(BOTTOM) 가장자리는 보기에서 캔버스를 ±90° 회전한 로컬 프레임(벽 = 로컬 x=0, 아래로 볼록)으로
+     *    그리므로, [DockBlob.wall] 은 로컬 벽 [DockWall.LEFT] 로 돌려준다.
+     *  - [topSafePx]·[bottomSafePx] 는 상·하 가장자리의 도킹 기준선(안전 여백)이다.
+     */
+    fun blobForEdge(
+        edge: DockEdge,
+        centerX: Float,
+        centerY: Float,
+        radius: Float,
+        screenW: Float,
+        screenH: Float,
+        stretch: Float,
+        fillet: Float = 1f,
+        topSafePx: Float = 0f,
+        bottomSafePx: Float = 0f
+    ): DockBlob {
+        val dRaw = distanceToEdge(edge, centerX, centerY, screenW, screenH, topSafePx, bottomSafePx)
+        val wall = if (edge == DockEdge.RIGHT) DockWall.RIGHT else DockWall.LEFT
+        return blobFromDistance(dRaw, radius, wall, stretch, fillet)
+    }
+
+    /** 벽까지의 중심 거리 [distancePx] 로 물방울 형태를 계산한다(Left/Right 는 [wall] 방향, 상하는 로컬 Left). */
+    fun blobFromDistance(
+        distancePx: Float,
+        radius: Float,
+        wall: DockWall,
+        stretch: Float,
+        fillet: Float = 1f
+    ): DockBlob {
+        val p = stretch.coerceIn(0f, 1f)
+        val f = fillet.coerceIn(0f, 1f)
+        val d = distancePx.coerceAtLeast(radius * MIN_CENTER_FACTOR)
         val g = d - radius
 
         val nFull = radius * (1f - p * (1f - MIN_NECK_FACTOR))

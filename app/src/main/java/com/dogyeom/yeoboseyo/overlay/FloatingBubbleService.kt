@@ -1,6 +1,7 @@
 package com.dogyeom.yeoboseyo.overlay
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -54,22 +55,30 @@ import com.dogyeom.yeoboseyo.core.BubbleGeometry
 import com.dogyeom.yeoboseyo.core.ClipboardAction
 import com.dogyeom.yeoboseyo.core.ClipboardSink
 import com.dogyeom.yeoboseyo.core.ColorMath
-import com.dogyeom.yeoboseyo.core.DockWall
+import com.dogyeom.yeoboseyo.core.DockBounds
+import com.dogyeom.yeoboseyo.core.DockEdge
+import com.dogyeom.yeoboseyo.core.DockEdgeGeometry
+import com.dogyeom.yeoboseyo.core.FootprintTrail
 import com.dogyeom.yeoboseyo.core.HoldSettingsSpec
 import com.dogyeom.yeoboseyo.core.HoldToSettingsGesture
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
+import com.dogyeom.yeoboseyo.core.Prey
 import com.dogyeom.yeoboseyo.core.RadialDialGeometry
 import com.dogyeom.yeoboseyo.core.RecognizerText
+import com.dogyeom.yeoboseyo.core.RoamBoard
 import com.dogyeom.yeoboseyo.core.SafeRect
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.SpiderGait
+import com.dogyeom.yeoboseyo.core.SpiderGaitSpec
 import com.dogyeom.yeoboseyo.core.SpiderOffsetGeometry
 import com.dogyeom.yeoboseyo.core.SpiderPreyGame
 import com.dogyeom.yeoboseyo.core.SpiderPreySpec
+import com.dogyeom.yeoboseyo.core.SpiderRoamController
+import com.dogyeom.yeoboseyo.core.SpiderRoamSpec
 import com.dogyeom.yeoboseyo.core.SpiderWebGeometry
 import com.dogyeom.yeoboseyo.core.SquashStretch
-import com.dogyeom.yeoboseyo.core.WallSnapMotion
 import com.dogyeom.yeoboseyo.core.WebBoard
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppPrefs
@@ -96,6 +105,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         const val ACTION_START = "com.dogyeom.yeoboseyo.action.START"
         const val ACTION_STOP = "com.dogyeom.yeoboseyo.action.STOP"
         const val ACTION_REFRESH = "com.dogyeom.yeoboseyo.action.REFRESH"
+        /** v1.5.0: 알림 빠른 토글 — 혼자 산책 모드 ON/OFF. */
+        const val ACTION_TOGGLE_ROAM = "com.dogyeom.yeoboseyo.action.TOGGLE_ROAM"
 
         private const val BUBBLE_BASE_DP = 56
         private const val TOP_MARGIN_DP = 56
@@ -136,8 +147,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
     // ── 메타볼 캔버스 오버레이(전체 화면 · FLAG_NOT_TOUCHABLE) ──
     private var metaballView: BubbleMetaballView? = null
     private var metaballParams: WindowManager.LayoutParams? = null
-    /** 버블이 붙어 있는(또는 끌어떼기 시작한) 벽. */
-    private var dockWall: DockWall = DockWall.RIGHT
+    /** v1.5.0: 버블이 붙어 있는 화면 가장자리(좌·우·상·하 4방향). */
+    private var dockEdge: DockEdge = DockEdge.RIGHT
     /** 벽에 붙어 필렛/다리를 그리는 중인지. false = 자유 원(떼어낸 뒤·스냅 이동 중). */
     private var attachedToWall: Boolean = true
     /** 액체 다리 늘어남 0~1. */
@@ -145,12 +156,26 @@ class FloatingBubbleService : Service(), RecognitionListener {
     /** 필렛/다리 표시 정도 0~1(착지 때 차오른다). */
     private var filamentFillet: Float = 1f
 
-    // ── 물리(스쿼시/스트레치 · 벽 스냅) ──────────────────────
+    // ── 물리(스쿼시/스트레치 · v1.5.0 직선 비행 스냅) ─────────
     private val squash = SquashStretch()
-    private val wallSnap = WallSnapMotion()
     private var snapFillet: Float = 0f
     private var frameScheduled = false
     private var lastFrameAt = 0L
+    /** v1.5.0: 던진 방향 직선 비행(ease-out cubic) 상태. */
+    private var flightActive: Boolean = false
+    private var flightLanded: Boolean = false
+    private var flightStartX: Float = 0f
+    private var flightStartY: Float = 0f
+    private var flightTargetX: Float = 0f
+    private var flightTargetY: Float = 0f
+    private var flightTargetCx: Float = 0f
+    private var flightTargetCy: Float = 0f
+    private var flightElapsed: Float = 0f
+    private var flightDuration: Float = 0f
+    private var flightImpactSpeed: Float = 0f
+    private var flightEdge: DockEdge = DockEdge.RIGHT
+    /** v1.5.0: 버블을 손가락으로 누르고 있는 중인지 — 산책 재개 판단용. */
+    private var bubbleTouching: Boolean = false
 
     // ── v1.3.0: 드래그 거미 웹 변신 ──────────────────────────
     /** 설정 스위치(기본 ON) — OFF 면 v1.2.1 물방울 그대로. */
@@ -174,8 +199,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var spiderTargetRotDeg: Float = 0f
     /** 첫 드래그 방향을 잡았는지 — 첫 방향에서 회전을 바로 맞춘다. */
     private var spiderRotInit: Boolean = false
-    /** 걷기 흔들림 시간(초). */
-    private var spiderWobbleTime: Float = 0f
+    /** v1.5.0: 드래그 중 아장아장 걷기 — 보행 위상(rad)·에너지·호흡 시간·발자국 궤적. */
+    private var dragGaitPhase: Float = 0f
+    private var dragGaitEnergy: Float = 0f
+    private var dragGaitTime: Float = 0f
+    private var dragPrevCx: Float = 0f
+    private var dragPrevCy: Float = 0f
+    private var dragFootprints = FootprintTrail(1f)
     /** 착지 후 경과 시간(초). */
     private var spiderLandElapsed: Float = 0f
     /** 드래그 시작 순간의 버블 중심(px) — 진행도 기준점. */
@@ -207,6 +237,28 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private val preyGame = SpiderPreyGame()
     /** v1.4.0: 캡슐 창이 열려 있는 동안만 등록하는 예측형 뒤로가기 콜백. */
     private var capsuleBackCallback: OnBackInvokedCallback? = null
+
+    // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) ──────────────────
+    private val roam = SpiderRoamController()
+    /** 설정 스위치 미러(기본 OFF). */
+    private var roamEnabled: Boolean = false
+    /** 지금 거미줄 위를 혼자 걸어다니는 중. */
+    private var roamActive: Boolean = false
+    /** 산책을 끝내고 물방울로 돌아오며 웹·먹잇감이 페이드아웃되는 중. */
+    private var roamFading: Boolean = false
+    private var roamGaitPhase: Float = 0f
+    private var roamGaitEnergy: Float = 0f
+    private var roamGaitTime: Float = 0f
+    private var roamPrevX: Float = 0f
+    private var roamPrevY: Float = 0f
+    private var roamAnchorX: Float = 0f
+    private var roamAnchorY: Float = 0f
+    /** 산책을 시작했을 때의 도킹 창 좌표(px) — 그만두면 즉시 이 자리로 돌아온다. */
+    private var roamHomeX: Int = 0
+    private var roamHomeY: Int = 0
+    private var roamFootprints = FootprintTrail(1f)
+    /** 사용자가 다루고 난 뒤 산책을 다시 시작하기까지의 대기(초). */
+    private var roamIdleWaitSec: Float = 0f
 
     // ── 5초 꾹 누르기 → 설정 ────────────────────────────────
     private val holdGesture = HoldToSettingsGesture()
@@ -301,6 +353,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         AppRepository.init(this)
         isRunning = true
+        dragFootprints = FootprintTrail(resources.displayMetrics.density)
+        roamFootprints = FootprintTrail(resources.displayMetrics.density)
         prefsSp = AppPrefs(this).sp.also { it.registerOnSharedPreferenceChangeListener(prefListener) }
     }
 
@@ -311,11 +365,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
             stopSelf()
             return START_NOT_STICKY
         }
+        // v1.5.0: 알림 빠른 토글 — 혼자 산책 모드 ON/OFF 를 뒤집고 즉시 반영한다
+        if (intent?.action == ACTION_TOGGLE_ROAM) {
+            toggleRoamQuick()
+            return START_STICKY
+        }
         return try {
             ServiceCompat.startForeground(
                 this,
                 NotificationHelper.NOTIF_ID,
-                NotificationHelper.build(this),
+                NotificationHelper.build(this, AppRepository.settings.value.spiderIdleRoamEnabled),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             )
             if (!Settings.canDrawOverlays(this)) {
@@ -383,6 +442,55 @@ class FloatingBubbleService : Service(), RecognitionListener {
         return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(48)
     }
 
+    /** v1.5.0: 상단 도킹 기준선 — 상태바 + 카메라 펀치홀(디스플레이 컷아웃) 아래 안전 여백(px). */
+    private fun topSafePx(): Int {
+        val inset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.windowInsets
+                .getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
+        } else {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
+        }
+        return inset.coerceAtLeast(dp(28)) + dp(8)
+    }
+
+    /** v1.5.0: 하단 도킹 기준선 — 시스템 내비게이션 바 위 안전 여백(px, 화면 아래에서부터). */
+    private fun bottomSafePx(): Int = navBarHeight().coerceAtLeast(dp(24)) + dp(8)
+
+    /** v1.5.0: 4방향 도킹 경계 — 화면·안전 여백·반지름으로 만든다. */
+    private fun dockBounds(radiusPx: Float): DockBounds {
+        val (sw, sh) = screenSize()
+        return DockEdgeGeometry.bounds(
+            radiusPx = radiusPx,
+            screenW = sw.toFloat(),
+            screenH = sh.toFloat(),
+            topSafePx = topSafePx().toFloat(),
+            bottomSafePx = bottomSafePx().toFloat(),
+            density = resources.displayMetrics.density,
+            sideTopMarginPx = dp(TOP_MARGIN_DP).toFloat(),
+            sideBottomMarginPx = dp(BOTTOM_RESERVED_DP).toFloat(),
+            sideMarginX = 0f
+        )
+    }
+
+    /** v1.5.0: 가장자리별 웹 앵커(벽 접점) — 좌우는 y, 상하는 x가 기준선을 따라온다. */
+    private fun webAnchorForEdge(edge: DockEdge, cx: Float, cy: Float, w: Float, h: Float): Pair<Float, Float> =
+        when (edge) {
+            DockEdge.LEFT -> 0f to cy
+            DockEdge.RIGHT -> w to cy
+            DockEdge.TOP -> cx to topSafePx().toFloat()
+            DockEdge.BOTTOM -> cx to (h - bottomSafePx().toFloat())
+        }
+
+    /** v1.5.0: 현재 버블을 도킹 자리로 맞춘다(약한 놓기·화면 변경·복원 공통 — 가까운 가장자리 스냅). */
+    private fun snapBubbleToEdge(lp: WindowManager.LayoutParams, centerX: Float, centerY: Float) {
+        val bounds = dockBounds(lp.width / 2f)
+        val landing = DockEdgeGeometry.predictLanding(bounds, centerX, centerY, 0f, 0f)
+        lp.x = landing.windowX.roundToInt()
+        lp.y = landing.windowY.roundToInt()
+        dockEdge = landing.edge
+    }
+
     private fun bubbleDiameterPx(sizePct: Int): Int =
         (dp(BUBBLE_BASE_DP) * sizePct.coerceIn(AppSettings.MIN_SIZE_PCT, AppSettings.MAX_SIZE_PCT) / 100f)
             .toInt().coerceAtLeast(dp(20))
@@ -403,20 +511,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val lp = bubbleParams ?: return
         val view = bubbleView ?: return
         val (sw, sh) = screenSize()
-        val snapped = BubbleGeometry.snap(
-            lp.x, lp.y, lp.width, sw, sh,
-            dockEdgeMargin(lp.width), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
-        )
-        lp.x = snapped.first
-        lp.y = snapped.second
+        if (roamActive || roamFading) stopRoamNow(returnToDock = false)
+        // v1.5.0: 4방향 중 가장 가까운 가장자리로 다시 스냅
+        snapBubbleToEdge(lp, lp.x + lp.width / 2f, lp.y + lp.height / 2f)
         if (view.isAttachedToWindow) wm.updateViewLayout(view, lp)
-        // 메타볼 상태도 새 화면 크기·벽에 맞춘다(도킹 상태로)
-        wallSnap.cancel()
+        // 메타볼 상태도 새 화면 크기·가장자리에 맞춘다(도킹 상태로)
+        cancelFlight()
         attachedToWall = true
         bridgeStretch = 0f
         filamentFillet = 1f
         squash.reset()
-        dockWall = MetaballGeometry.wallFor(lp.x + lp.width / 2f, sw.toFloat())
         resetSpiderVisual()
         syncMetaballGeometry()
         val cParams = capsuleParams
@@ -450,14 +554,23 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
 
         val (sw, sh) = screenSize()
-        // 도킹 x 가 왼쪽 벽에서 -1px 안팎(음수)일 수 있으므로 저장 여부는 y(기본 -1, 실제는 topMargin 이상)로 판단한다
-        val edge = dockEdgeMargin(sizePx)
-        val top = dp(TOP_MARGIN_DP)
-        val bottom = dp(BOTTOM_RESERVED_DP)
-        val pos = if (s.bubbleY >= 0) {
-            BubbleGeometry.snap(s.bubbleX, s.bubbleY, sizePx, sw, sh, edge, top, bottom)
+        // 저장된 위치 — v1.5.0: 4방향 중 가장 가까운 가장자리로 복원(옛 좌우 도킹 저장값도 그대로 호환)
+        val pos: Pair<Int, Int>
+        if (s.bubbleY >= 0) {
+            val bounds = dockBounds(sizePx / 2f)
+            val landing = DockEdgeGeometry.predictLanding(
+                bounds, s.bubbleX + sizePx / 2f, s.bubbleY + sizePx / 2f, 0f, 0f
+            )
+            pos = landing.windowX.roundToInt() to landing.windowY.roundToInt()
+            dockEdge = landing.edge
         } else {
-            BubbleGeometry.defaultPosition(sizePx, sw, sh, edge, top, bottom)
+            val defaultY = ((sh - sizePx) * 55 / 100).coerceIn(dp(TOP_MARGIN_DP), (sh - sizePx - dp(BOTTOM_RESERVED_DP)).coerceAtLeast(dp(TOP_MARGIN_DP)))
+            val bounds = dockBounds(sizePx / 2f)
+            val landing = DockEdgeGeometry.predictLanding(
+                bounds, sw - sizePx / 2f, defaultY + sizePx / 2f, 0f, 0f
+            )
+            pos = landing.windowX.roundToInt() to landing.windowY.roundToInt()
+            dockEdge = landing.edge
         }
         val lp = WindowManager.LayoutParams(
             sizePx,
@@ -476,12 +589,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         bubbleParams = lp
 
         // 도킹 상태 초기화 — 저장된 위치는 항상 가장자리에 붙어 있다
-        dockWall = MetaballGeometry.wallFor(lp.x + sizePx / 2f, sw.toFloat())
         attachedToWall = true
         bridgeStretch = 0f
         filamentFillet = 1f
         squash.reset()
-        wallSnap.cancel()
+        cancelFlight()
 
         // 실제 모양(본체·아이콘·필렛·다리·진행 링·거미 웹)은 전체 화면 비터치 캔버스가 그린다
         addMetaballView()
@@ -536,16 +648,19 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val v = metaballView ?: return
         val s = AppRepository.settings.value
         v.setBodyStyle(accentArgb(), s.bubbleAlphaPct / 100f, bubbleSizePx / 2f)
+        // v1.5.0: 타란툴라 스킨 + 상·하 도킹 안전 기준선
+        v.setSpiderSkin(s.spiderSkin)
+        v.setEdgeInsets(topSafePx().toFloat(), bottomSafePx().toFloat())
     }
 
-    /** 서비스 상태(중심·벽·필렛·다리·스쿼시)를 캔버스에 반영한다. */
+    /** 서비스 상태(중심·가장자리·필렛·다리·스쿼시)를 캔버스에 반영한다. */
     private fun syncMetaballGeometry() {
         val v = metaballView ?: return
         val lp = bubbleParams ?: return
         val (sw, _) = screenSize()
         v.screenW = sw.toFloat()
         v.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-        v.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)
+        v.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)
         v.setSquash(squash.scaleX, squash.scaleY)
     }
 
@@ -577,9 +692,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        // 스냅 이동 중에 누르면 그 자리에서 멈춘다
-                        if (wallSnap.active) {
-                            wallSnap.cancel()
+                        bubbleTouching = true
+                        // v1.5.0: 산책 중 터치 — 그 자리에서 멈춘다(탭이면 STT, 드래그면 사용자 드래그 우선)
+                        if (roamActive) roam.pause()
+                        // 스냅 비행 중에 누르면 그 자리에서 멈춘다
+                        if (flightActive) {
+                            cancelFlight()
                             metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
                         }
                         downRawX = e.rawX
@@ -593,27 +711,43 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         cancelLongPress()
                         stopHoldFeedback()
 
-                        // 손을 대는 순간의 벽·도킹 상태를 확정한다(벽에 닿아 있으면 필렛/다리로 이어진다)
-                        val (sw, _) = screenSize()
+                        // 손을 대는 순간의 가장자리·도킹 상태를 확정한다(가장자리에 닿아 있으면 필렛/다리로 이어진다)
+                        val (sw, sh) = screenSize()
                         val cx = lp.x + lp.width / 2f
                         val cy = lp.y + lp.height / 2f
                         val r = lp.width / 2f
-                        dockWall = MetaballGeometry.wallFor(cx, sw.toFloat())
-                        val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
-                        attachedToWall = gap <= MetaballGeometry.dockGapPx(r) + 1.5f
-                        bridgeStretch = 0f
-                        filamentFillet = if (attachedToWall) 1f else 0f
+                        val roamingNow = roamActive || roamFading
+                        if (!roamingNow) {
+                            dockEdge = MetaballGeometry.edgeFor(
+                                cx, cy, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+                            )
+                            val gap = MetaballGeometry.gapToEdge(
+                                dockEdge, cx, cy, r, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+                            )
+                            attachedToWall = gap <= MetaballGeometry.dockGapPx(r) + 1.5f
+                            bridgeStretch = 0f
+                            filamentFillet = if (attachedToWall) 1f else 0f
+                        } else {
+                            attachedToWall = false
+                            bridgeStretch = 0f
+                            filamentFillet = 0f
+                        }
                         squash.reset()
                         syncMetaballGeometry()
 
-                        // v1.3.0: 드래그 시작 기준점 · 거미 웹 앵커(도킹했던 벽 가장자리) 저장, 거미 상태 초기화
+                        // v1.3.0: 드래그 시작 기준점 · 거미 웹 앵커(도킹했던 가장자리) 저장, 거미 상태 초기화
                         dragStartCx = cx
                         dragStartCy = cy
                         lastDragCx = cx
                         lastDragCy = cy
-                        webAnchorX = if (dockWall == DockWall.LEFT) 0f else sw.toFloat()
-                        webAnchorY = cy
-                        resetSpiderVisual()
+                        dragPrevCx = cx
+                        dragPrevCy = cy
+                        if (!roamingNow) {
+                            val anchor = webAnchorForEdge(dockEdge, cx, cy, sw.toFloat(), sh.toFloat())
+                            webAnchorX = anchor.first
+                            webAnchorY = anchor.second
+                            resetSpiderVisual()
+                        }
 
                         // 5초 꾹 누르기 상태머신 시작 — 설정 OFF면 진행 링·타이머가 아예 없다(0.4초 다이얼은 그대로)
                         holdGesture.enabled = AppRepository.settings.value.longPressSettingsEnabled
@@ -652,6 +786,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                                 closeDial()
                                 longPressed = false
                             }
+                            // v1.5.0: 산책 중 드래그 — 산책을 접고 현재 자리에서 사용자 드래그 우선
+                            if (roamActive || roamFading) cancelRoamForDrag()
                         }
                         if (moved) {
                             if (holdTriggered) return true
@@ -666,6 +802,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         tracker?.addMovement(e)
                         cancelLongPress()
                         stopHoldFeedback()
+                        bubbleTouching = false
                         val now = SystemClock.uptimeMillis()
                         val canceled = e.actionMasked == MotionEvent.ACTION_CANCEL
                         // 5.0초를 막 넘긴 직후에 손을 떼도 설정 화면이 열리게 한다
@@ -696,6 +833,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         } else if (!canceled && now - downAt < 450) {
                             v.performClick()
                             onBubbleTap()
+                        } else if (roamActive) {
+                            // v1.5.0: 손만 살짝 대었다 뗀 경우 — 산책을 이어 간다
+                            roam.resume()
                         }
                         tracker?.recycle()
                         tracker = null
@@ -706,14 +846,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
         })
     }
 
-    /** 드래그 중 메타볼: 벽과 가까우면 액체 다리가 늘어나고, 임계 거리를 넘으면 '톡' 끊어진다. */
+    /** 드래그 중 메타볼: 가장자리와 가까우면 액체 다리가 늘어나고, 임계 거리를 넘으면 '톡' 끊어진다. */
     private fun dragMetaball(sw: Int, lp: WindowManager.LayoutParams) {
+        val (_, sh) = screenSize()
         val cx = lp.x + lp.width / 2f
         val cy = lp.y + lp.height / 2f
         val r = lp.width / 2f
         val dockGap = MetaballGeometry.dockGapPx(r)
         if (attachedToWall) {
-            val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
+            val gap = MetaballGeometry.gapToEdge(
+                dockEdge, cx, cy, r, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+            )
             if (MetaballGeometry.shouldSnapOff(gap, r)) {
                 // '톡' — 액체 다리가 임계 거리(반지름 × 2.4)를 넘어 끊어진다
                 attachedToWall = false
@@ -728,7 +871,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         val mv = metaballView ?: return
         mv.setPosition(cx, cy)
-        mv.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)
+        mv.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)
         updateSpiderDrag(cx, cy, r)
         ensureFrameLoop()
     }
@@ -738,7 +881,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
     /**
      * 드래그 거리·방향으로 거미 변신 진행도와 회전 목표를 갱신한다.
      *  - 진행도 = SpiderWebGeometry.dragProgress(드래그 시작점에서의 거리, R)
-     *  - 회전 목표 = 이동 방향 atan2(vy, vx) + 90° (첫 방향에서는 스무딩 없이 바로 맞춘다)
+     *  - 회전 목표 = 이동 방향 atan2(vy, vx) − 90° (타란툴라 눈이 아래(+Y)를 향하므로 — 첫 방향에서는 바로 맞춘다)
      */
     private fun updateSpiderDrag(cx: Float, cy: Float, r: Float) {
         if (!spiderEnabled) return
@@ -764,7 +907,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         if (p > 0f) {
             if (!spiderDragging) {
                 spiderDragging = true
-                spiderWobbleTime = 0f
+                dragGaitPhase = 0f
+                dragGaitEnergy = 0f
+                dragGaitTime = 0f
+                dragFootprints.clear()
                 // v1.4.0: 새 드래그 세션 — 점수 0 · 먹잇감 스폰 전
                 preyGame.beginSession()
             }
@@ -809,44 +955,68 @@ class FloatingBubbleService : Service(), RecognitionListener {
         else preyGame.respawn(board, avoidX, avoidY, minDist, sep)
     }
 
-    /** 거미·웹·먹잇감 상태를 캔버스에 넘긴다(진행도 × 페이드아웃 알파, 걷기 흔들림, 오프셋, 비행 실크 포함). */
+    /** 거미·웹·먹잇감 상태를 캔버스에 넘긴다(진행도 × 페이드아웃 알파, 아장아장 걷기, 오프셋, 비행 실크 포함). */
     private fun syncSpiderState() {
         val v = metaballView ?: return
-        v.setSpiderEnabled(spiderEnabled)
+        val roamVisual = roamActive || roamFading
+        v.setSpiderEnabled(spiderEnabled || roamVisual)
         val active = spiderDragging || spiderInFlight || spiderLanded
-        val webA = if (spiderEnabled && active) SpiderWebGeometry.webAlpha(spiderProgress) * webFade else 0f
-        val wobble = if (spiderEnabled && (spiderDragging || (spiderInFlight && !spiderLanded))) {
-            SpiderWebGeometry.wobbleDeg(spiderWobbleTime)
-        } else 0f
+        val enabledForWeb = spiderEnabled || roamVisual
+        // v1.5.0: 산책 중에는 은은한 웹(SpiderRoamSpec.WEB_ALPHA = 0.50), 드래그는 최대 0.96
+        val webBase = if (roamVisual) SpiderRoamSpec.WEB_ALPHA else SpiderWebGeometry.webAlpha(spiderProgress)
+        val webA = if (enabledForWeb && active) webBase * webFade else 0f
         // v1.4.0: 세션 페이드(먹잇감·점수 배지) = 1 → 착지 후 0.45초에 걸쳐 0
-        val fade = if (spiderEnabled && active) webFade.coerceIn(0f, 1f) else 0f
-        // v1.4.0: 실크 라인은 드래그 중에는 없다 — 손을 떼고 벽으로 날아가는 동안(착지 전)에만
-        val silkOn = spiderEnabled && SpiderWebGeometry.silkVisible(spiderDragging, spiderInFlight, spiderLanded)
+        val fade = if (enabledForWeb && active) webFade.coerceIn(0f, 1f) else 0f
+        // v1.4.0: 실크 라인은 드래그 중에는 없다 — 손을 떼고 가장자리로 날아가는 동안(착지 전)에만
+        val silkOn = spiderEnabled && !roamVisual && SpiderWebGeometry.silkVisible(spiderDragging, spiderInFlight, spiderLanded)
         v.setSpider(
-            morph = if (spiderEnabled) spiderMorph else 0f,
+            morph = if (enabledForWeb) spiderMorph else 0f,
             rotationDeg = spiderRotDeg,
-            wobbleDeg = wobble,
             webAlpha = webA,
-            webProgress = if (spiderEnabled) spiderProgress else 0f,
+            webProgress = if (enabledForWeb) spiderProgress else 0f,
             anchorX = webAnchorX,
             anchorY = webAnchorY,
-            offsetX = if (spiderEnabled) spiderOffsetX else 0f,
-            offsetY = if (spiderEnabled) spiderOffsetY else 0f,
+            offsetX = if (spiderEnabled && !roamVisual) spiderOffsetX else 0f,
+            offsetY = if (spiderEnabled && !roamVisual) spiderOffsetY else 0f,
             fade = fade,
             silkOn = silkOn,
             silkX = silkAnchorX,
             silkY = silkAnchorY
         )
-        v.setPrey(
-            prey = if (spiderEnabled) preyGame.prey else emptyList(),
-            popups = if (spiderEnabled) preyGame.popups else emptyList(),
-            score = preyGame.score,
-            best = AppRepository.spiderHighScore.value,
-            timeSec = preyGame.timeSec
+        // v1.5.0: 아장아장 걷기 포즈(스쿼시·스트레치·틸트·바운스·호흡) + 발자국 점
+        val gaitPhase = if (roamVisual) roamGaitPhase else dragGaitPhase
+        val gaitEnergy = if (roamVisual) roamGaitEnergy else dragGaitEnergy
+        val gaitTime = if (roamVisual) roamGaitTime else dragGaitTime
+        v.setGait(
+            scaleX = SpiderGait.scaleX(gaitPhase, gaitEnergy),
+            scaleY = SpiderGait.scaleY(gaitPhase, gaitEnergy),
+            tiltDeg = SpiderGait.tiltDeg(gaitPhase, gaitEnergy),
+            bobPx = SpiderGait.bobDp(gaitPhase, gaitEnergy) * resources.displayMetrics.density,
+            breathScale = SpiderGait.breathScale(gaitTime, gaitEnergy)
         )
+        v.setFootprints(if (roamVisual) roamFootprints.prints else dragFootprints.prints)
+        if (roamVisual) {
+            // 혼자 산책 모드 — 먹잇감 3~4마리·팝업만 보여 주고 점수 배지는 숨긴다
+            v.setPrey(
+                prey = roam.prey.map { Prey(it.id, it.kind, it.x, it.y, 0, 0, it.phase) },
+                popups = roam.popups,
+                score = 0,
+                best = AppRepository.spiderHighScore.value,
+                timeSec = roam.timeSec,
+                badgeVisible = false
+            )
+        } else {
+            v.setPrey(
+                prey = if (spiderEnabled) preyGame.prey else emptyList(),
+                popups = if (spiderEnabled) preyGame.popups else emptyList(),
+                score = preyGame.score,
+                best = AppRepository.spiderHighScore.value,
+                timeSec = preyGame.timeSec
+            )
+        }
     }
 
-    /** 거미·웹 상태를 모두 초기 상태로 되돌린다(다음 드래그 전 · 스냅 가로채기 · 설정 OFF). */
+    /** 거미·웹 상태를 모두 초기 상태로 되돌린다(다음 드래그 전 · 착지 시 · 설정 OFF). */
     private fun resetSpiderVisual() {
         spiderDragging = false
         spiderInFlight = false
@@ -859,7 +1029,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderRotDeg = 0f
         spiderTargetRotDeg = 0f
         spiderRotInit = false
-        spiderWobbleTime = 0f
+        dragGaitPhase = 0f
+        dragGaitEnergy = 0f
+        dragGaitTime = 0f
+        dragFootprints.clear()
         spiderLandElapsed = 0f
         // v1.4.0: 오프셋 · 비행 실크 · 먹잇감 세션 초기화
         spiderOffsetX = 0f
@@ -881,17 +1054,40 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderEnabled = on
         metaballView?.setSpiderEnabled(on)
         if (changed) {
-            if (!on) resetSpiderVisual()
+            // 산책 중에는 공유 거미 상태(변신 100%·웹)를 유지한다
+            if (!on && !roamActive && !roamFading) resetSpiderVisual()
             syncSpiderState()
         }
     }
 
-    /** 프레임 한 번: 회전 low-pass 스무딩 · 걷기 흔들림 · 손가락 오프셋 · 먹잇감 포획 · 착지 복귀/페이드아웃. */
+    /** 프레임 한 번: 회전 low-pass 스무딩 · 걷기 포즈 · 손가락 오프셋 · 먹잇감 포획 · 착지 복귀/페이드아웃. */
     private fun stepSpider(dt: Float) {
-        if (!spiderEnabled) return
+        // v1.5.0: 산책 중에는 산책 전용 스텝(stepRoam)이 거미를 움직인다
+        if (roamActive) return
+        if (!spiderEnabled && !roamFading) return
         if (spiderDragging || spiderInFlight) {
-            spiderWobbleTime += dt
             spiderRotDeg = SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)
+        }
+        // v1.5.0: 아장아장 걷기 — 버블 중심 이동 거리로 보행 위상·에너지·발자국 점을 갱신한다
+        if (spiderEnabled && (spiderDragging || spiderInFlight || spiderLanded)) {
+            val lp = bubbleParams
+            if (lp != null) {
+                val cx = lp.x + lp.width / 2f
+                val cy = lp.y + lp.height / 2f
+                val d = resources.displayMetrics.density
+                val distPx = hypot((cx - dragPrevCx).toDouble(), (cy - dragPrevCy).toDouble()).toFloat()
+                dragPrevCx = cx
+                dragPrevCy = cy
+                dragGaitTime += dt
+                if (spiderDragging) {
+                    if (distPx > 0.01f) dragGaitPhase = SpiderGait.advancePhase(dragGaitPhase, distPx / d, dt)
+                    dragGaitEnergy = SpiderGait.energy(dragGaitEnergy, (distPx / d) / dt.coerceAtLeast(0.001f), dt)
+                    dragFootprints.update(dt, cx + spiderOffsetX, cy + spiderOffsetY, distPx)
+                } else {
+                    dragGaitEnergy = SpiderGait.energy(dragGaitEnergy, 0f, dt)
+                    dragFootprints.update(dt, cx + spiderOffsetX, cy + spiderOffsetY, 0f)
+                }
+            }
         }
         if (spiderDragging) stepSpiderOffsetAndPrey(dt)
         else if (spiderInFlight || spiderLanded) stepSpiderOffsetReturn(dt)
@@ -912,10 +1108,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 spiderRotDeg = 0f
                 spiderTargetRotDeg = 0f
                 spiderRotInit = false
-                spiderWobbleTime = 0f
+                dragGaitPhase = 0f
+                dragGaitEnergy = 0f
+                dragGaitTime = 0f
+                dragFootprints.clear()
                 spiderLandElapsed = 0f
                 silkVisible = false
                 preyGame.reset()
+                if (roamFading) {
+                    // v1.5.0: 산책 종료 페이드아웃 완료
+                    roamFading = false
+                    roam.stop()
+                    roamFootprints.clear()
+                    roamGaitEnergy = 0f
+                }
             }
         }
         syncSpiderState()
@@ -965,11 +1171,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         if (abs(spiderOffsetY) < 0.05f) spiderOffsetY = 0f
     }
 
-    // ── 물리 프레임 루프 (벽 스냅 스프링 · 스쿼시/스트레치) ─────
+    // ── 물리 프레임 루프 (착지 비행 · 스쿼시/스트레치) ───────────
 
     private fun ensureFrameLoop() {
         if (frameScheduled || stopping) return
-        if (!wallSnap.active && squash.isSettled && !spiderAnimating) return
+        if (!flightActive && squash.isSettled && !spiderAnimating && !roamEnabled) return
         frameScheduled = true
         lastFrameAt = SystemClock.uptimeMillis()
         main.postDelayed(frameRunnable, FRAME_MS)
@@ -977,7 +1183,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     /** v1.3.0: 거미·웹 프레임 루프가 필요한 동안(드래그 중 진행도 > 0 · 스냅 비행 · 착지 복귀/페이드). */
     private val spiderAnimating: Boolean
-        get() = spiderEnabled && (
+        get() = (spiderEnabled || roamFading) && (
             (spiderDragging && spiderProgress > 0f) || spiderInFlight || spiderLanded
         )
 
@@ -987,48 +1193,72 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val dt = ((now - lastFrameAt).coerceIn(1L, 40L)) / 1000f
         lastFrameAt = now
         squash.step(dt)
-        if (wallSnap.active) stepWallSnap(dt)
+        if (flightActive) stepWallSnap(dt)
+        // v1.5.0: 혼자 산책 모드 — 거미를 움직이고, 대기 상태면 다시 시작한다
+        stepRoam(dt)
         stepSpider(dt)
         metaballView?.setSquash(squash.scaleX, squash.scaleY)
-        if ((wallSnap.active || !squash.isSettled || spiderAnimating) && !frameScheduled) {
+        if ((flightActive || !squash.isSettled || spiderAnimating || roamEnabled) && !frameScheduled) {
             frameScheduled = true
             main.postDelayed(frameRunnable, FRAME_MS)
         }
     }
 
-    /** 손을 뗀 버블: 속도 방향/가까운 벽으로 스프링 스냅 — 벽에 닿으면 찌그러짐 + 필렛이 차오른다. */
+    private fun cancelFlight() {
+        flightActive = false
+        flightLanded = false
+    }
+
+    /**
+     * v1.5.0: 손을 뗀 버블 — 던진 속도 벡터 방향으로 4방향 가장자리(ray-to-edge 교차)까지 **직선 ease-out cubic** 비행.
+     * 가볍게 놓으면(420dp/s 미만) 현재 위치에서 가장 가까운 가장자리로 부드럽게 스냅한다.
+     */
     private fun startWallSnap(lp: WindowManager.LayoutParams, vx: Float, vy: Float) {
         val (sw, sh) = screenSize()
-        val size = lp.width
-        val cx = lp.x + size / 2f
-        val wall = BubbleGeometry.targetWallForRelease(cx, vx, sw)
-        val snapped = BubbleGeometry.snapToWall(
-            lp.x, lp.y, size, sw, sh,
-            dockEdgeMargin(size), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP), wall
-        )
-        dockWall = wall
+        val cx = lp.x + lp.width / 2f
+        val cy = lp.y + lp.height / 2f
+        val bounds = dockBounds(lp.width / 2f)
+        val landing = DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)
+        val startWX = lp.x.toFloat()
+        val startWY = lp.y.toFloat()
+        dockEdge = landing.edge
+        flightEdge = landing.edge
         attachedToWall = false
         bridgeStretch = 0f
         filamentFillet = 0f
         snapFillet = 0f
         squash.reset()
-        wallSnap.start(lp.x.toFloat(), lp.y.toFloat(), vx, vy, snapped.first, snapped.second, wall)
-        // v1.3.0: 거미로 변신한 채 날아간다 — 착지하면 물방울로 모핑 복귀하며 웹이 사라진다
-        if (spiderEnabled && spiderMorph > 0.001f) {
+        val flingSpeed = hypot(vx.toDouble(), vy.toDouble()).toFloat()
+        val distance = hypot((landing.windowX - startWX).toDouble(), (landing.windowY - startWY).toDouble()).toFloat()
+        flightStartX = startWX
+        flightStartY = startWY
+        flightTargetX = landing.windowX
+        flightTargetY = landing.windowY
+        flightTargetCx = landing.centerX
+        flightTargetCy = landing.centerY
+        flightElapsed = 0f
+        flightDuration = DockEdgeGeometry.flightDuration(distance, flingSpeed)
+        flightImpactSpeed = if (landing.flung) (flingSpeed * 0.8f).coerceAtLeast(900f) else flingSpeed * 0.5f
+        flightLanded = false
+        flightActive = flightDuration > 0f
+        val spiderFlying = spiderEnabled && spiderMorph > 0.001f
+        if (spiderFlying) {
+            // v1.3.0: 거미로 변신한 채 날아간다 — 착지하면 물방울로 모핑 복귀하며 웹이 사라진다
             spiderDragging = false
-            spiderInFlight = true
-            spiderLanded = false
+            spiderInFlight = flightActive
+            spiderLanded = !flightActive
             spiderReleaseMorph = spiderMorph
             spiderReleaseProgress = spiderProgress
             webFade = 1f
             spiderLandElapsed = 0f
-            // v1.4.0: 날아가는 동안에만 꼬리 실크 라인 — 도착 벽 앵커(착지 중심 y)로 팽팽하게 잇는다
-            silkVisible = true
-            silkAnchorX = if (wall == DockWall.LEFT) 0f else sw.toFloat()
-            silkAnchorY = snapped.second + size / 2f
+            // v1.4.0 → v1.5.0: 날아가는 동안에만 꼬리 실크 라인 — 도착 가장자리 벽 접점으로 팽팽하게 잇는다
+            silkVisible = flightActive
+            val contact = DockEdgeGeometry.wallContact(landing.edge, landing.centerX, landing.centerY, bounds)
+            silkAnchorX = contact.first
+            silkAnchorY = contact.second
             spiderOffsetTargetX = 0f
             spiderOffsetTargetY = 0f
-            if (hypot(vx.toDouble(), vy.toDouble()).toFloat() >= RELEASE_DIRECTION_MIN_VELOCITY) {
+            if (flingSpeed >= RELEASE_DIRECTION_MIN_VELOCITY) {
                 spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(vx, vy)
             }
             syncSpiderState()
@@ -1036,57 +1266,306 @@ class FloatingBubbleService : Service(), RecognitionListener {
             silkVisible = false
             resetSpiderVisual()
         }
+        if (!flightActive) {
+            // 이미 착지 자리 — 바로 붙인다
+            finishWallSnap(lp)
+            return
+        }
         syncMetaballGeometry()
         ensureFrameLoop()
     }
 
     private fun stepWallSnap(dt: Float) {
         val lp = bubbleParams ?: return
-        val (sw, sh) = screenSize()
-        val impact = wallSnap.step(dt, lp.width)
-        if (impact != null) {
-            // 벽에 닿는 순간: 가로 찌그러짐(스쿼시)·세로 늘어남 + 짧은 진동 + 필렛이 차오르기 시작
-            squash.impact(impact)
-            vibrateLight()
+        flightElapsed += dt
+        val progress = DockEdgeGeometry.flightProgress(flightElapsed, flightDuration)
+        val done = progress >= 1f
+        if (done && !flightLanded) {
+            flightLanded = true
+            // 가장자리에 찰싹 붙는 순간: 가로 찌그러짐(스쿼시)·세로 늘어남 + 짧은 진동 + 필렛이 차오르기 시작
+            if (flightImpactSpeed > 0f) {
+                squash.impact(flightImpactSpeed)
+                vibrateLight()
+            }
+            if (spiderInFlight && !spiderLanded) {
+                // v1.3.0: 벽에 찰싹 붙는 순간 — 거미→물방울 모핑 복귀와 거미 웹 페이드아웃이 시작된다
+                spiderLanded = true
+                spiderLandElapsed = 0f
+                // v1.4.0: 가장자리에 착지하면 실크 라인은 사라진다
+                silkVisible = false
+            }
         }
-        if (wallSnap.landed && spiderInFlight && !spiderLanded) {
-            // v1.3.0: 벽에 찰싹 붙는 순간 — 거미→물방울 모핑 복귀와 거미 웹 페이드아웃이 시작된다
-            spiderLanded = true
-            spiderLandElapsed = 0f
-            // v1.4.0: 벽에 착지하면 실크 라인은 사라진다
-            silkVisible = false
-        }
-        if (wallSnap.landed) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
-        // 도킹 목표 x 는 벽 밖(왼쪽 -inset, 오른쪽 sw-size+inset)으로 살짝 나가므로 그만큼도 허용한다
-        val inset = dockInsetPx(lp.width)
-        val x = wallSnap.currentX.roundToInt().coerceIn(-inset, sw - lp.width + inset)
-        val y = wallSnap.currentY.roundToInt().coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+        if (flightLanded) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
+        // v1.5.0: 직선 ease-out cubic — 시작점 → 실제 착지점(x·y 모두 함께 이동)
+        val x = DockEdgeGeometry.flightX(flightStartX, flightTargetX, progress).roundToInt()
+        val y = DockEdgeGeometry.flightY(flightStartY, flightTargetY, progress).roundToInt()
         if (lp.x != x || lp.y != y) {
             lp.x = x
             lp.y = y
             bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
         }
-        if (wallSnap.active) {
+        if (!done) {
             filamentFillet = snapFillet
             metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-            metaballView?.setDock(dockWall, wallSnap.landed, 0f, snapFillet)
+            metaballView?.setDock(flightEdge, flightLanded, 0f, snapFillet)
         } else {
+            flightActive = false
             finishWallSnap(lp)
         }
     }
 
     private fun finishWallSnap(lp: WindowManager.LayoutParams) {
-        lp.x = wallSnap.targetX
-        lp.y = wallSnap.targetY
+        flightActive = false
+        lp.x = flightTargetX.roundToInt()
+        lp.y = flightTargetY.roundToInt()
         bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
         attachedToWall = true
         bridgeStretch = 0f
         filamentFillet = 1f
         snapFillet = 1f
-        dockWall = wallSnap.wall
+        dockEdge = flightEdge
         metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-        metaballView?.setDock(dockWall, true, 0f, 1f)
+        metaballView?.setDock(dockEdge, true, 0f, 1f)
         AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
+        AppRepository.recordDockEdge(this, dockEdge)
+    }
+
+    // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) ─────────────────
+
+    /** 산책을 시작할 수 있는 평소 대기 상태인지 — STT·다이얼·캡슐 미열림, 손 안 댐, 드래그/비행 아님. */
+    private fun canStartRoam(): Boolean =
+        roamEnabled && !roamActive && !roamFading &&
+            state == CapsuleState.HIDDEN && capsuleRoot == null && dialView == null &&
+            !spiderDragging && !spiderInFlight && !spiderLanded && !flightActive &&
+            !bubbleTouching && !holdGesture.isHolding
+
+    /** v1.5.0: 산책 시작 — 도킹 앵커 기준 웹을 펴고, 거미줄 위에 먹잇감 3~4마리를 놓는다. */
+    private fun tryStartRoam() {
+        if (!canStartRoam()) return
+        val lp = bubbleParams ?: return
+        val (sw, sh) = screenSize()
+        if (sw <= 0 || sh <= 0) return
+        val w = sw.toFloat()
+        val h = sh.toFloat()
+        val r = lp.width / 2f
+        val d = resources.displayMetrics.density
+        val cx = lp.x + r
+        val cy = lp.y + r
+        val anchor = webAnchorForEdge(dockEdge, cx, cy, w, h)
+        roamAnchorX = anchor.first
+        roamAnchorY = anchor.second
+        webAnchorX = roamAnchorX
+        webAnchorY = roamAnchorY
+        val center = SpiderWebGeometry.webCenter(roamAnchorX, roamAnchorY, w, h)
+        val coverR = SpiderWebGeometry.coverRadius(center[0], center[1], w, h)
+        val safe = SafeRect(
+            dp(SpiderRoamSpec.SAFE_LEFT_DP.toInt()).toFloat(),
+            dp(SpiderRoamSpec.SAFE_TOP_DP.toInt()).toFloat(),
+            w - dp(SpiderRoamSpec.SAFE_RIGHT_DP.toInt()),
+            h - dp(SpiderRoamSpec.SAFE_BOTTOM_DP.toInt())
+        )
+        val board = RoamBoard(
+            center[0], center[1], coverR,
+            SpiderWebGeometry.radialAngles360(), SpiderWebGeometry.ringFractions(),
+            safe, d
+        )
+        if (!roam.start(board, cx, cy)) return
+
+        roamHomeX = lp.x
+        roamHomeY = lp.y
+        roamActive = true
+        roamFading = false
+        roamIdleWaitSec = 0f
+        roamGaitPhase = 0f
+        roamGaitEnergy = 0f
+        roamGaitTime = 0f
+        roamFootprints.clear()
+        roamPrevX = roam.x
+        roamPrevY = roam.y
+        // 거미 변신 100% · 웹 페이드 없음 — 드래그 세션의 착지 페이드 상태는 접어 둔다
+        spiderDragging = false
+        spiderInFlight = false
+        spiderLanded = false
+        spiderMorph = 1f
+        spiderProgress = 1f
+        webFade = 1f
+        spiderRotDeg = SpiderWebGeometry.targetRotationDeg(roam.dirX, roam.dirY)
+        spiderTargetRotDeg = spiderRotDeg
+        spiderRotInit = true
+        silkVisible = false
+        spiderOffsetX = 0f
+        spiderOffsetY = 0f
+        attachedToWall = false
+        bridgeStretch = 0f
+        filamentFillet = 0f
+        squash.reset()
+        moveBubbleWindowTo(roam.x, roam.y, lp)
+        metaballView?.setPosition(roam.x, roam.y)
+        metaballView?.setDock(dockEdge, false, 0f, 0f)
+        syncSpiderState()
+        ensureFrameLoop()
+    }
+
+    /** v1.5.0: 산책 프레임 — 거미를 움직이고(터치 박스도 따라 이동), 대기 상태가 되면 다시 시작한다. */
+    private fun stepRoam(dt: Float) {
+        if (roamActive) {
+            val lp = bubbleParams ?: return
+            val d = resources.displayMetrics.density
+            roam.update(dt)
+            if (roam.caughtThisFrame) vibrateTick()
+            val distPx = hypot((roam.x - roamPrevX).toDouble(), (roam.y - roamPrevY).toDouble()).toFloat()
+            roamPrevX = roam.x
+            roamPrevY = roam.y
+            roamGaitTime += dt
+            if (distPx > 0.01f) {
+                roamGaitPhase = SpiderGait.advancePhase(roamGaitPhase, distPx / d, dt)
+                roamGaitEnergy = SpiderGait.energy(roamGaitEnergy, (distPx / d) / dt.coerceAtLeast(0.001f), dt)
+            } else {
+                roamGaitEnergy = SpiderGait.energy(roamGaitEnergy, 0f, dt)
+            }
+            roamFootprints.update(dt, roam.x, roam.y, distPx)
+            spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(roam.dirX, roam.dirY)
+            if (roam.speedPxPerSec > 0f) {
+                spiderRotDeg = SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)
+            }
+            moveBubbleWindowTo(roam.x, roam.y, lp)
+            metaballView?.setPosition(roam.x, roam.y)
+            attachedToWall = false
+            metaballView?.setDock(dockEdge, false, 0f, 0f)
+            syncSpiderState()
+            return
+        }
+        if (!roamEnabled) return
+        if (canStartRoam()) {
+            roamIdleWaitSec += dt
+            if (roamIdleWaitSec >= SpiderRoamSpec.RESTART_DELAY_SECONDS) {
+                roamIdleWaitSec = 0f
+                tryStartRoam()
+                ensureFrameLoop()
+            }
+        } else {
+            roamIdleWaitSec = 0f
+        }
+    }
+
+    /** v1.5.0: 터치 타깃 창을 거미 위치로 옮긴다 — 산책 중엔 타란툴라 위치가 곧 터치 박스. */
+    private fun moveBubbleWindowTo(cx: Float, cy: Float, lp: WindowManager.LayoutParams) {
+        val (sw, sh) = screenSize()
+        val x = (cx - lp.width / 2f).roundToInt().coerceIn(0, (sw - lp.width).coerceAtLeast(0))
+        val y = (cy - lp.height / 2f).roundToInt().coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+        if (lp.x != x || lp.y != y) {
+            lp.x = x
+            lp.y = y
+            bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+        }
+    }
+
+    /** v1.5.0: 산책을 바로 끝내고 물방울 도킹 자리로 돌아온다(탭 STT · 길게 다이얼). 웹·먹잇감은 0.45초 페이드아웃. */
+    private fun endRoamReturnToDock() {
+        if (!roamActive && !roamFading) return
+        roamActive = false
+        roam.pause()
+        val lp = bubbleParams
+        if (lp == null) {
+            roamFading = false
+            roam.stop()
+            syncSpiderState()
+            return
+        }
+        lp.x = roamHomeX
+        lp.y = roamHomeY
+        bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+        attachedToWall = true
+        bridgeStretch = 0f
+        filamentFillet = 1f
+        squash.reset()
+        // 착지 모핑 + 웹 페이드아웃 (0.16초 / 0.45초)
+        spiderDragging = false
+        spiderInFlight = false
+        spiderLanded = true
+        spiderLandElapsed = 0f
+        spiderReleaseMorph = 1f
+        spiderReleaseProgress = 1f
+        spiderMorph = 1f
+        spiderProgress = 1f
+        webFade = 1f
+        spiderRotInit = false
+        silkVisible = false
+        roamFading = true
+        metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+        metaballView?.setDock(dockEdge, true, 0f, 1f)
+        syncSpiderState()
+        ensureFrameLoop()
+    }
+
+    /** v1.5.0: 산책을 즉시 정리(스위치 OFF · 화면 변경 · 서비스 종료) — 페이드 없이 바로. */
+    private fun stopRoamNow(returnToDock: Boolean) {
+        if (!roamActive && !roamFading) return
+        roamActive = false
+        roamFading = false
+        roam.stop()
+        roamFootprints.clear()
+        roamGaitEnergy = 0f
+        if (returnToDock) {
+            val lp = bubbleParams
+            if (lp != null) {
+                lp.x = roamHomeX
+                lp.y = roamHomeY
+                bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+                attachedToWall = true
+                filamentFillet = 1f
+                bridgeStretch = 0f
+            }
+        }
+        resetSpiderVisual()
+        syncMetaballGeometry()
+    }
+
+    /** v1.5.0: 산책 중 드래그 — 산책 시각을 접고 그 자리에서 사용자 드래그로 넘어간다. */
+    private fun cancelRoamForDrag() {
+        if (!roamActive && !roamFading) return
+        roamActive = false
+        roamFading = false
+        roam.stop()
+        roamFootprints.clear()
+        roamGaitEnergy = 0f
+        attachedToWall = false
+        bridgeStretch = 0f
+        filamentFillet = 0f
+        resetSpiderVisual()
+    }
+
+    /** v1.5.0: 설정 스위치 변경 반영 — ON 이면 대기 상태일 때 즉시 산책, OFF 면 즉시 도킹 복귀. */
+    private fun syncRoamSetting(on: Boolean) {
+        if (roamEnabled == on) return
+        roamEnabled = on
+        if (on) {
+            tryStartRoam()
+        } else {
+            stopRoamNow(returnToDock = true)
+        }
+        ensureFrameLoop()
+        applyNotification()
+    }
+
+    /** v1.5.0: 알림의 `산책 켜기/끄기` — 설정값을 뒤집고 즉시 반영·알림 갱신. */
+    private fun toggleRoamQuick() {
+        val cur = AppRepository.settings.value.spiderIdleRoamEnabled
+        AppRepository.updateSettings(this) { it.copy(spiderIdleRoamEnabled = !cur) }
+        syncRoamSetting(!cur)
+        applyNotification()
+    }
+
+    /** v1.5.0: 상시 알림 갱신 — 산책 버튼 라벨(`산책 켜기/끄기`)과 문구를 현재 상태로. */
+    private fun applyNotification() {
+        runCatching {
+            NotificationHelper.ensureChannel(this)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.notify(
+                NotificationHelper.NOTIF_ID,
+                NotificationHelper.build(this, AppRepository.settings.value.spiderIdleRoamEnabled)
+            )
+        }
     }
 
     /** 5.0초 꾹 누르기 달성: 진행 링·다이얼을 닫고, 뚜렷한 진동과 함께 설정 화면(탭 0)을 연다. */
@@ -1095,6 +1574,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         main.removeCallbacks(holdTicker)
         metaballView?.setHoldProgress(0f)
         if (dialView != null) closeDial()
+        // v1.5.0: 산책 중이었다면 도킹 자리로 돌아온다
+        if (roamActive || roamFading) stopRoamNow(returnToDock = true)
         vibrateStrong()
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(
@@ -1111,8 +1592,23 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun onBubbleLongPress() {
         if (dialView != null) return
         if (capsuleRoot != null || state != CapsuleState.HIDDEN) closeCapsule()
+        // v1.5.0: 산책 중 길게 누르기 — 먼저 물방울 도킹 자리로 돌아온 뒤 다이얼을 연다
+        if (roamActive || roamFading) endRoamReturnToDock()
         vibrateLight()
         openDial(DialMode.PRESELECT)
+    }
+
+    /**
+     * v1.5.0: 다이얼의 산책 미니 버튼 — 혼자 산책 모드를 즉시 토글하고 짧은 햅틱과 함께 다이얼을 닫는다.
+     * 켜지면 잠시 뒤 바로 산책을 시작하고, 꺼지면 물방울 도킹으로 돌아온다.
+     */
+    private fun onDialRoamTap() {
+        val cur = AppRepository.settings.value.spiderIdleRoamEnabled
+        closeDial()
+        vibrateLight()
+        AppRepository.updateSettings(this) { it.copy(spiderIdleRoamEnabled = !cur) }
+        syncRoamSetting(!cur)
+        applyNotification()
     }
 
     /**
@@ -1143,6 +1639,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         waveform?.setAccentColor(ColorMath.onDark(accent))
         dialView?.setAccent(accent)
         syncSpiderSetting(s.spiderDragEnabled)
+        // v1.5.0: 혼자 산책 모드 설정 변경 — 알림·다이얼에서 켜고 끄면 즉시 반영된다
+        syncRoamSetting(s.spiderIdleRoamEnabled)
         val view = bubbleView ?: return
         val lp = bubbleParams ?: return
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
@@ -1150,13 +1648,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
             bubbleSizePx = sizePx
             lp.width = sizePx
             lp.height = sizePx
-            val (sw, sh) = screenSize()
-            val snapped = BubbleGeometry.snap(
-                lp.x, lp.y, sizePx, sw, sh,
-                dockEdgeMargin(sizePx), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
-            )
-            lp.x = snapped.first
-            lp.y = snapped.second
+            // v1.5.0: 크기가 바뀌어도 현재 가장자리에 그대로 붙어 있게 다시 스냅
+            if (roamActive || roamFading) stopRoamNow(returnToDock = true)
+            snapBubbleToEdge(lp, lp.x + sizePx / 2f, lp.y + sizePx / 2f)
         }
         // 테마 컬러·투명도·크기는 메타볼 캔버스가 그리고, 캔버스 좌표도 함께 맞춘다
         syncMetaballStyle()
@@ -1165,7 +1659,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
     }
 
     private fun removeBubbleWindow() {
-        wallSnap.cancel()
+        cancelFlight()
+        roamActive = false
+        roamFading = false
+        roam.stop()
         main.removeCallbacks(frameRunnable)
         frameScheduled = false
         spiderDragging = false
@@ -1217,6 +1714,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun openCapsule() {
         if (capsuleRoot != null) return
+        // v1.5.0: 산책 중 탭 → 즉시 STT — 타란툴라가 물방울 도킹 자리로 돌아온다
+        if (roamActive || roamFading) endRoamReturnToDock()
         val root = buildCapsuleRoot()
         val (sw, _) = screenSize()
         val lp = WindowManager.LayoutParams(
@@ -1829,10 +2328,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
             layout = layout,
             entries = entries,
             accentArgb = accentArgb(),
-            message = if (mode == DialMode.AFTER_STT) finalText else "",
-            onSelect = { index -> onDialSelect(index) },
+            message = if (mode == DialMode.AFTER_STT) finalText else "",            onSelect = { index -> onDialSelect(index) },
             onDismiss = { closeDial() },
-            onCenterTap = { onDialCenterTap() }
+            onCenterTap = { onDialCenterTap() },
+            // v1.5.0: 다이얼 미니 산책 버튼 — 현재 설정 상태로 색을 구분하고, 탭하면 즉시 토글한다
+            roamEnabled = s.spiderIdleRoamEnabled,
+            onRoamTap = { onDialRoamTap() }
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,

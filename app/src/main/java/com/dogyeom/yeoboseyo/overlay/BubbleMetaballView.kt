@@ -15,12 +15,17 @@ import android.view.View
 import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DockBlob
+import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.DockWall
+import com.dogyeom.yeoboseyo.core.Footprint
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import com.dogyeom.yeoboseyo.core.Prey
 import com.dogyeom.yeoboseyo.core.PreyKind
 import com.dogyeom.yeoboseyo.core.ScorePopup
+import com.dogyeom.yeoboseyo.core.SpiderGait
+import com.dogyeom.yeoboseyo.core.SpiderGaitSpec
 import com.dogyeom.yeoboseyo.core.SpiderPreySpec
+import com.dogyeom.yeoboseyo.core.SpiderSkin
 import com.dogyeom.yeoboseyo.core.SpiderWebGeometry
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -29,23 +34,26 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 쫀득한 메타볼(구이) 버블을 그리는 전체 화면 오버레이 캔버스 — v1.4.0.
+ * 쫀득한 메타볼(구이) 버블을 그리는 전체 화면 오버레이 캔버스 — v1.5.0.
  *
  *  - **터치를 받지 않는다**(FLAG_NOT_TOUCHABLE) — 실제 터치 타깃은 기존 버블 크기의 작은 창 그대로다.
  *  - 벽에 붙어 있을 때(Docked): 완만한 물방울 언덕(단일 Path, 테두리 이음새 0) + 보이스 펄스 라인 아이콘.
- *  - **v1.4.0 드래그 거미 웹 변신**(설정 ON, 기본):
- *    - 물방울을 끌면 크로스페이드+스케일로 `ic_bubble_spider` 매트 블랙 거미로 변신한다.
+ *    **v1.5.0: 좌·우·상·하 4방향 도킹** — 상·하 가장자리는 캔버스를 ±90° 회전한 로컬 프레임에서 같은 곡선을
+ *    그려 아래로 볼록(상단 도킹)·위로 볼록(하단 도킹) 물방울이 똑같이 매끄럽게 벽에 녹아 붙는다.
+ *  - **v1.4.0 → v1.5.0 드래그 타란툴라 웹 변신**(설정 ON, 기본):
+ *    - 물방울을 끌면 크로스페이드+스케일로 **귀여운 타란툴라 스킨**(레드니 / 사파이어 블루, 설정 선택)으로 변신한다.
+ *      눈이 이미지 아래(+Y)를 향하므로 회전은 `atan2(vy, vx) − 90°` — 눈이 진행 방향을 정면으로 본다.
  *    - **풀 🕸 웹**: 도킹 앵커를 화면 중앙 쪽으로 당긴 편향점([SpiderWebGeometry.webCenter])을 중심으로
  *      360° 12가닥 방사선 + 오목한 동심 나선 8겹이 화면 네 모서리까지 닿는 `coverRadius` 만큼 펼쳐진다.
- *      최대 알파 0.85 · 선 두께 1.6dp + 어두운 받침(그림자) 이중 톤으로 어떤 앱 위에서도 선명하게 보인다.
- *    - **손가락 밖으로 기어나오기**: 거미의 시각적 중심은 손가락(터치 중심)에서 [spiderOffsetX]/[spiderOffsetY]
- *      (위쪽 우선 42~48dp) 만큼 앞서 그려지고, 벽으로 날아가며 0 으로 돌아와 착지 위치와 합쳐진다.
- *    - **실크 라인은 날아가는 동안에만**: 드래그 중에는 꼬리 실크를 그리지 않고, 손을 떼고 벽으로 스냅 점프하는
- *      동안([silkVisible])에만 거미 → 도착 벽 앵커로 팽팽한 실크 라인 한 가닥을 그린다. 착지하면 사라진다.
- *    - **먹잇감 미니게임**: 웹 교차점에 놓인 파리(+1)·황금 반딧불(+2)을 거미 시각 중심으로 쓸어 담으면
- *      즉시 포획 — "+1/+2" 팝업·파동 링·상단 점수 배지(`3 · BEST 12`)로 보여 준다.
+ *      v1.5.0: 최대 알파 **0.96** · 선 두께 **2.0dp** + 어두운 받침(+1.2dp, α×0.68) — 더 짙고 선명한 거미줄.
+ *    - **아장아장 걷기**([SpiderGait]): 이동 거리 기반 보행 위상으로 좌우 교차 스쿼시·스트레치, 통통 틸트,
+ *      수직 바운스, 1.5Hz 호흡 맥동, 뒤로 남는 작은 실크 발자국 점 2~3개.
+ *    - **손가락 밖으로 기어나오기**: 거미의 시각적 중심은 터치 중심에서 [spiderOffsetX]/[spiderOffsetY] 만큼 앞서 그려지고,
+ *      벽으로 날아가며 0 으로 돌아와 착지 위치와 합쳐진다.
+ *    - **실크 라인은 날아가는 동안에만**: 손을 떼고 벽으로 직선 비행하는 동안에만([silkVisible]) 실크 한 가닥.
+ *    - **먹잇감 미니게임**: 웹 교차점의 파리(+1)·황금 반딧불(+2) — "+1/+2" 팝업·점수 배지(`3 · BEST 12`).
  *    - 착지하면 다시 물방울로 모핑 복귀(0.16초), 웹·먹잇감·배지는 0.45초에 걸쳐 스르륵 사라진다.
- *      OFF 면 v1.2.1 그대로.
+ *    - **혼자 산책 모드**([SpiderRoamSpec]): 웹 알파 0.50 위를 먹잇감 3~4마리를 향해 스스로 기어다닌다(점수 배지 없음).
  */
 class BubbleMetaballView(context: Context) : View(context) {
 
@@ -62,18 +70,20 @@ class BubbleMetaballView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    /** v1.4.0: 거미줄(웹) 실선 — 1.6dp + 어두운 받침 이중 톤. */
+    /** v1.4.0: 거미줄(웹) 실선 — v1.5.0: 2.0dp + 어두운 받침(+1.2dp, α×0.68) 이중 톤. */
     private val webPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    /** v1.5.0: 이동 중 뒤에 남는 작은 실크·발자국 점. */
+    private val footprintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     /** v1.4.0: 벽으로 날아가는 동안만 보이는 팽팽한 실크 라인. */
     private val silkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    /** v1.3.0: 거미 비트맵(매트 블랙) — 회전·스케일 필터링. */
+    /** v1.3.0: 거미 비트맵(스킨별) — 회전·스케일 필터링. */
     private val spiderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     // ── v1.4.0 먹잇감 · 팝업 · 점수 배지 페인트 ─────────────
@@ -127,14 +137,19 @@ class BubbleMetaballView(context: Context) : View(context) {
         if (resId > 0) resources.getDimensionPixelSize(resId).toFloat() else dp(26f)
     }
 
-    /** v1.3.0: 거미 에셋(512×512 RGBA, 미니멀 매트 블랙 거미). 밀도 스케일 없이 원본을 그대로 쓴다. */
-    private val spiderBitmap: Bitmap? by lazy {
+    /** v1.3.0 → v1.5.0: 현재 타란툴라 스킨 비트맵(512×512 RGBA). 밀도 스케일 없이 원본을 그대로 쓴다. */
+    private val spiderBitmaps = HashMap<SpiderSkin, Bitmap?>()
+    private fun spiderBitmapFor(skin: SpiderSkin): Bitmap? = spiderBitmaps.getOrPut(skin) {
         runCatching {
             val opts = BitmapFactory.Options().apply {
                 inScaled = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            BitmapFactory.decodeResource(resources, R.drawable.ic_bubble_spider, opts)
+            val resId = when (skin) {
+                SpiderSkin.REDKNEE -> R.drawable.ic_spider_redknee
+                SpiderSkin.SAPPHIRE -> R.drawable.ic_spider_sapphire
+            }
+            BitmapFactory.decodeResource(resources, resId, opts)
         }.getOrNull()
     }
 
@@ -146,7 +161,11 @@ class BubbleMetaballView(context: Context) : View(context) {
     var centerY: Float = 0f
     var screenW: Float = 0f
     var attached: Boolean = true
-    var wall: DockWall = DockWall.RIGHT
+    /** v1.5.0: 4방향 도킹 가장자리(좌·우·상·하). */
+    var edge: DockEdge = DockEdge.RIGHT
+    /** 상·하 도킹 기준선(안전 여백, px) — 서비스가 넘긴다. */
+    var topSafePx: Float = 0f
+    var bottomSafePx: Float = 0f
     var stretch: Float = 0f
     var fillet: Float = 1f
     var bodyScaleX: Float = 1f
@@ -158,12 +177,20 @@ class BubbleMetaballView(context: Context) : View(context) {
     // ── v1.3.0 드래그 거미 웹 변신 상태 ─────────────────────
     var spiderEnabled: Boolean = true
         private set
+    /** v1.5.0: 선택된 타란툴라 스킨(레드니 / 사파이어 블루). */
+    var spiderSkin: SpiderSkin = SpiderSkin.DEFAULT
+        private set
     /** 0 = 물방울+펄스, 1 = 거미 (그 사이는 크로스페이드 + 스케일). */
     private var spiderMorph: Float = 0f
-    /** 드래그 방향을 향한 거미 회전 각도(도, low-pass 스무딩 완료 값). */
+    /** 이동 방향을 향한 거미 회전 각도(도, low-pass 스무딩 완료 값) — 눈이 앞을 본다(`atan2 − 90°`). */
     private var spiderRotationDeg: Float = 0f
-    /** ±6° 걷기 흔들림(도). */
-    private var spiderWobbleDeg: Float = 0f
+    /** v1.5.0: 아장아장 걷기 포즈 — 틸트(도)·스쿼시/스트레치·바운스(px)·호흡 배율. */
+    private var gaitTiltDeg: Float = 0f
+    private var gaitScaleX: Float = 1f
+    private var gaitScaleY: Float = 1f
+    private var gaitBobPx: Float = 0f
+    private var gaitBreath: Float = 1f
+    private var footprintList: List<Footprint> = emptyList()
     /** 거미 웹 최종 알파(0..WEB_MAX_ALPHA) — 진행도 × 페이드아웃. */
     private var webAlpha: Float = 0f
     /** 웹 반지름 성장 진행도(0..1). */
@@ -187,6 +214,8 @@ class BubbleMetaballView(context: Context) : View(context) {
     private var score: Int = 0
     private var best: Int = 0
     private var preyTimeSec: Float = 0f
+    /** v1.5.0: 점수 배지 표시 여부 — 혼자 산책 모드에서는 숨긴다. */
+    private var badgeVisible: Boolean = true
 
     fun setBodyStyle(accent: Int, alpha: Float, radius: Float) {
         if (accentColor == accent && bodyAlpha == alpha && radiusPx == radius) return
@@ -204,13 +233,56 @@ class BubbleMetaballView(context: Context) : View(context) {
     }
 
     fun setDock(wall: DockWall, attached: Boolean, stretch: Float, fillet: Float) {
-        if (this.wall == wall && this.attached == attached &&
+        setDock(if (wall == DockWall.LEFT) DockEdge.LEFT else DockEdge.RIGHT, attached, stretch, fillet)
+    }
+
+    /** v1.5.0: 4방향 도킹 가장자리(좌·우·상·하) 설정. */
+    fun setDock(edge: DockEdge, attached: Boolean, stretch: Float, fillet: Float) {
+        if (this.edge == edge && this.attached == attached &&
             this.stretch == stretch && this.fillet == fillet
         ) return
-        this.wall = wall
+        this.edge = edge
         this.attached = attached
         this.stretch = stretch
         this.fillet = fillet
+        invalidate()
+    }
+
+    /** v1.5.0: 상·하 도킹의 기준선(상태바 아래·내비게이션 바 위 안전 여백, px). */
+    fun setEdgeInsets(topPx: Float, bottomPx: Float) {
+        if (topSafePx == topPx && bottomSafePx == bottomPx) return
+        topSafePx = topPx
+        bottomSafePx = bottomPx
+        invalidate()
+    }
+
+    /** v1.5.0: 타란툴라 스킨 선택(레드니 / 사파이어 블루). */
+    fun setSpiderSkin(skin: SpiderSkin) {
+        if (spiderSkin == skin) return
+        spiderSkin = skin
+        invalidate()
+    }
+
+    /** v1.5.0: 아장아장 걷기 포즈 — 스쿼시·스트레치·틸트·바운스·호흡 배율. */
+    fun setGait(scaleX: Float, scaleY: Float, tiltDeg: Float, bobPx: Float, breathScale: Float) {
+        val sx = scaleX.coerceIn(0.85f, 1.15f)
+        val sy = scaleY.coerceIn(0.85f, 1.15f)
+        val tilt = tiltDeg.coerceIn(-SpiderGaitSpec.TILT_DEG, SpiderGaitSpec.TILT_DEG)
+        val bob = bobPx.coerceIn(0f, 6f * resources.displayMetrics.density)
+        val br = breathScale.coerceIn(0.95f, 1.05f)
+        if (gaitScaleX == sx && gaitScaleY == sy && gaitTiltDeg == tilt && gaitBobPx == bob && gaitBreath == br) return
+        gaitScaleX = sx
+        gaitScaleY = sy
+        gaitTiltDeg = tilt
+        gaitBobPx = bob
+        gaitBreath = br
+        invalidate()
+    }
+
+    /** v1.5.0: 이동 중 뒤에 남는 작은 실크·발자국 점(0.35초 수명, 최대 3개). */
+    fun setFootprints(prints: List<Footprint>) {
+        if (footprintList == prints) return
+        footprintList = prints
         invalidate()
     }
 
@@ -242,15 +314,15 @@ class BubbleMetaballView(context: Context) : View(context) {
     }
 
     /**
-     * v1.4.0: 거미 변신·웹 상태를 한 번에 받는다(서비스 프레임 루프가 60fps 로 갱신).
+     * v1.4.0 → v1.5.0: 거미 변신·웹 상태를 한 번에 받는다(서비스 프레임 루프가 60fps 로 갱신).
      *  - [offsetX]/[offsetY] 거미 시각 중심의 터치 대비 오프셋(px)
      *  - [fade] 드래그 세션 페이드(1 → 착지 후 0) — 먹잇감·점수 배지에 쓴다
-     *  - [silkOn] 벽으로 날아가는 동안만 true · [silkX]/[silkY] 도착 벽 앵커(px)
+     *  - [silkOn] 벽으로 날아가는 동안만 true · [silkX]/[silkY] 도착 벽 접점(px)
+     *  - 걷기 틸트·스쿼시·바운스·호흡은 [setGait], 발자국은 [setFootprints] 로 받는다.
      */
     fun setSpider(
         morph: Float,
         rotationDeg: Float,
-        wobbleDeg: Float,
         webAlpha: Float,
         webProgress: Float,
         anchorX: Float,
@@ -264,11 +336,10 @@ class BubbleMetaballView(context: Context) : View(context) {
     ) {
         val m = morph.coerceIn(0f, 1f)
         val rot = rotationDeg.coerceIn(-360f, 360f)
-        val wob = wobbleDeg.coerceIn(-SpiderWebGeometry.WOBBLE_DEG, SpiderWebGeometry.WOBBLE_DEG)
         val wa = webAlpha.coerceIn(0f, SpiderWebGeometry.WEB_MAX_ALPHA)
         val wp = webProgress.coerceIn(0f, 1f)
         val fd = fade.coerceIn(0f, 1f)
-        if (spiderMorph == m && spiderRotationDeg == rot && spiderWobbleDeg == wob &&
+        if (spiderMorph == m && spiderRotationDeg == rot &&
             this.webAlpha == wa && this.webProgress == wp &&
             webAnchorX == anchorX && webAnchorY == anchorY &&
             spiderOffsetX == offsetX && spiderOffsetY == offsetY &&
@@ -277,7 +348,6 @@ class BubbleMetaballView(context: Context) : View(context) {
         ) return
         spiderMorph = m
         spiderRotationDeg = rot
-        spiderWobbleDeg = wob
         this.webAlpha = wa
         this.webProgress = wp
         webAnchorX = anchorX
@@ -291,16 +361,24 @@ class BubbleMetaballView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** v1.4.0: 먹잇감 · "+1/+2" 팝업 · 점수(score/best) · 애니메이션 시간. */
-    fun setPrey(prey: List<Prey>, popups: List<ScorePopup>, score: Int, best: Int, timeSec: Float) {
+    /** v1.4.0 → v1.5.0: 먹잇감 · "+1/+2" 팝업 · 점수(score/best) · 애니메이션 시간 · 점수 배지 표시 여부. */
+    fun setPrey(
+        prey: List<Prey>,
+        popups: List<ScorePopup>,
+        score: Int,
+        best: Int,
+        timeSec: Float,
+        badgeVisible: Boolean = true
+    ) {
         if (preyList == prey && this.popups == popups && this.score == score &&
-            this.best == best && preyTimeSec == timeSec
+            this.best == best && preyTimeSec == timeSec && this.badgeVisible == badgeVisible
         ) return
         preyList = prey
         this.popups = popups
         this.score = score
         this.best = best
         preyTimeSec = timeSec
+        this.badgeVisible = badgeVisible
         invalidate()
     }
 
@@ -314,8 +392,10 @@ class BubbleMetaballView(context: Context) : View(context) {
             if (spiderEnabled && webAlpha > 0.002f && webProgress > 0.001f) drawWeb(canvas, r, w)
             // 먹잇감은 웹 위(거미 뒤)에 그린다
             if (spiderEnabled && preyList.isNotEmpty() && sessionFade > 0.002f) drawPrey(canvas)
+            // v1.5.0: 이동 중 뒤에 남는 작은 실크·발자국 점은 거미 아래에 그린다
+            if (spiderEnabled && footprintList.isNotEmpty()) drawFootprints(canvas)
             if (alpha > 0.01f) drawBody(canvas, r, w, alpha)
-            if (spiderEnabled && sessionFade > 0.002f && (preyList.isNotEmpty() || score > 0)) drawScoreBadge(canvas, w)
+            if (spiderEnabled && badgeVisible && sessionFade > 0.002f && (preyList.isNotEmpty() || score > 0)) drawScoreBadge(canvas, w)
             if (spiderEnabled && popups.isNotEmpty()) drawPopups(canvas)
         }
         if (ringProgress > 0f) drawHoldRing(canvas, r)
@@ -326,20 +406,21 @@ class BubbleMetaballView(context: Context) : View(context) {
         val morph = if (spiderEnabled) spiderMorph.coerceIn(0f, 1f) else 0f
         val dropAlpha = alpha * (1f - morph)
         val dropScale = 1f - DROP_MORPH_SHRINK * morph
+        val h = if (height > 0) height.toFloat() else w * 2f
 
         // 도킹/필렛 상태: 접선 원호 물방울 / 자유 상태: 타원(스쿼시 반영)
         val blob: DockBlob? = if (attached && fillet >= MIN_FILLET) {
-            MetaballGeometry.blob(centerX, r, w, wall, stretch, fillet)
+            MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet, topSafePx, bottomSafePx)
         } else null
 
         if (dropAlpha > 0.01f) {
             fillPaint.color = accentColor
             fillPaint.alpha = (Color.alpha(accentColor) * dropAlpha).roundToInt().coerceIn(0, 255)
-            canvas.save()
-            // 변신하며 물방울이 살짝 오므라든다
-            if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
             if (blob == null || blob.filletRadiusPx < MIN_FILLET_RADIUS || blob.attachAngleDeg < MIN_ATTACH_DEG) {
                 // 자유 원(또는 필렛이 아직 자라지 않음) — 깔끔한 원형 본체, 테두리 없음
+                canvas.save()
+                // 변신하며 물방울이 살짝 오므라든다
+                if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
                 blobPath.reset()
                 blobPath.addOval(
                     centerX - r * bodyScaleX, centerY - r * bodyScaleY,
@@ -347,18 +428,14 @@ class BubbleMetaballView(context: Context) : View(context) {
                     Path.Direction.CW
                 )
                 canvas.drawPath(blobPath, fillPaint)
-            } else {
-                // 벽·원·원호를 하나의 연속 경로로 — 단일 Path 를 같은 색으로 한 번에 채운다(이음새 0)
-                val wallX = if (wall == DockWall.RIGHT) w else 0f
-                canvas.save()
-                // 착지 스쿼시는 벽 선을 축으로 — 벽에 붙은 기준선은 그대로 두고 몸만 눌린다(접선 연속 유지)
-                canvas.scale(bodyScaleX, bodyScaleY, wallX, centerY)
-                buildDockedPath(blobPath, r, blob)
-                canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
+                canvas.save()
+                if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
+                drawIcon(canvas, r, w, dropAlpha, blob, 1f, centerX, centerY, dockWallFor(edge))
+                canvas.restore()
+            } else {
+                drawDockedDrop(canvas, r, w, h, dropAlpha, blob, dropScale)
             }
-            canvas.restore()
-            drawIcon(canvas, r, w, dropAlpha, blob, dropScale)
         }
 
         if (spiderEnabled && morph > 0.01f) {
@@ -368,25 +445,82 @@ class BubbleMetaballView(context: Context) : View(context) {
         }
     }
 
+    /** 가장자리별 로컬 벽 방향(상·하는 로컬 프레임의 왼쪽 벽). */
+    private fun dockWallFor(edge: DockEdge): DockWall =
+        if (edge == DockEdge.RIGHT) DockWall.RIGHT else DockWall.LEFT
+
+    /**
+     * v1.5.0 도킹 물방울 본체 — 좌·우는 기존 그대로, 상·하는 캔버스를 ±90° 회전한 로컬 프레임에서
+     * 같은 접선 원호 곡선을 그린다(이음새 0% 그대로).
+     *  - TOP: translate(centerX, topSafe) → rotate(+90°) : 로컬 벽 = 위 도킹선, 아래로 볼록
+     *  - BOTTOM: translate(centerX, height−bottomSafe) → rotate(−90°) : 로컬 벽 = 아래 도킹선, 위로 볼록
+     */
+    private fun drawDockedDrop(canvas: Canvas, r: Float, w: Float, h: Float, dropAlpha: Float, blob: DockBlob, dropScale: Float) {
+        canvas.save()
+        // 변신하며 물방울이 살짝 오므라든다 (화면 기준 버블 중심)
+        if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
+        when (edge) {
+            DockEdge.LEFT, DockEdge.RIGHT -> {
+                val dockWall = dockWallFor(edge)
+                val wallX = if (dockWall == DockWall.RIGHT) w else 0f
+                canvas.save()
+                // 착지 스쿼시는 벽 선을 축으로 — 벽에 붙은 기준선은 그대로 두고 몸만 눌린다(접선 연속 유지)
+                canvas.scale(bodyScaleX, bodyScaleY, wallX, centerY)
+                buildDockedPath(blobPath, r, blob, centerX, centerY, w, dockWall)
+                canvas.drawPath(blobPath, fillPaint)
+                canvas.restore()
+                drawIcon(canvas, r, w, dropAlpha, blob, 1f, centerX, centerY, dockWall)
+            }
+            DockEdge.TOP -> {
+                canvas.save()
+                canvas.translate(centerX, topSafePx)
+                canvas.rotate(90f)
+                val lcx = centerY - topSafePx
+                canvas.save()
+                canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
+                buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                canvas.drawPath(blobPath, fillPaint)
+                canvas.restore()
+                drawIcon(canvas, r, h, dropAlpha, blob, 1f, lcx, 0f, DockWall.LEFT)
+                canvas.restore()
+            }
+            DockEdge.BOTTOM -> {
+                canvas.save()
+                canvas.translate(centerX, h - bottomSafePx)
+                canvas.rotate(-90f)
+                val lcx = (h - bottomSafePx) - centerY
+                canvas.save()
+                canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
+                buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                canvas.drawPath(blobPath, fillPaint)
+                canvas.restore()
+                drawIcon(canvas, r, h, dropAlpha, blob, 1f, lcx, 0f, DockWall.LEFT)
+                canvas.restore()
+            }
+        }
+        canvas.restore()
+    }
+
     /**
      * 벽 → 위 필렛 원호 → 버블 원호 → 아래 필렛 원호 → 벽 을 잇는 하나의 닫힌 경로.
      * 모든 이음점에서 접선이 일치한다(G1): 벽 접점의 접선은 수직(벽과 나란함), 원 접점의 접선은 버블 원과 같다.
+     * 좌표 ([cx], [cy]) 와 로컬 폭([wv]) 을 받아 좌우·상하(회전 프레임) 모두 같은 곡선을 쓴다.
      */
-    private fun buildDockedPath(path: Path, r: Float, blob: DockBlob) {
+    private fun buildDockedPath(path: Path, r: Float, blob: DockBlob, cx: Float, cy: Float, wv: Float, dockWall: DockWall) {
         path.reset()
         val rho = blob.filletRadiusPx
         val theta = blob.attachAngleDeg
         val h = blob.wallHalfPx
         val overhang = blob.overhangPx
-        val cyTop = centerY - h   // 벽 위쪽 접점 y
-        val cyBot = centerY + h   // 벽 아래쪽 접점 y
-        val rRectL = centerX - r
-        val rRectT = centerY - r
-        val rRectR = centerX + r
-        val rRectB = centerY + r
+        val cyTop = cy - h   // 벽 위쪽 접점 y
+        val cyBot = cy + h   // 벽 아래쪽 접점 y
+        val rRectL = cx - r
+        val rRectT = cy - r
+        val rRectR = cx + r
+        val rRectB = cy + r
         val bubbleSweep = 360f - 2f * theta
 
-        if (wall == DockWall.LEFT) {
+        if (dockWall == DockWall.LEFT) {
             val anchorX = -overhang
             path.moveTo(anchorX, cyTop)
             path.lineTo(0f, cyTop)                                                        // 벽 직선(접선: 수직)
@@ -400,43 +534,52 @@ class BubbleMetaballView(context: Context) : View(context) {
             path.lineTo(anchorX, cyBot)
             path.close()
         } else {
-            val w = if (screenW > 0f) screenW else width.toFloat()
-            val anchorX = w + overhang
+            val anchorX = wv + overhang
             path.moveTo(anchorX, cyTop)
-            path.lineTo(w, cyTop)
+            path.lineTo(wv, cyTop)
             // 위 필렛: 중심 (W-ρ, cyTop), 0° → 180°-θ
-            path.arcTo(w - 2f * rho, cyTop - rho, w, cyTop + rho, 0f, 180f - theta, false)
+            path.arcTo(wv - 2f * rho, cyTop - rho, wv, cyTop + rho, 0f, 180f - theta, false)
             // 버블 원호: -θ → -(360-2θ) (각도 감소 = 반시계, 왼쪽을 크게 돌아)
             path.arcTo(rRectL, rRectT, rRectR, rRectB, -theta, -bubbleSweep, false)
             // 아래 필렛: 중심 (W-ρ, cyBot), 180°+θ → 360°
-            path.arcTo(w - 2f * rho, cyBot - rho, w, cyBot + rho, 180f + theta, 180f - theta, false)
-            path.lineTo(w, cyBot)
+            path.arcTo(wv - 2f * rho, cyBot - rho, wv, cyBot + rho, 180f + theta, 180f - theta, false)
+            path.lineTo(wv, cyBot)
             path.lineTo(anchorX, cyBot)
             path.close()
         }
     }
 
     /** 버블 안의 '보이스 펄스 라인' 아이콘(v1.2.1) — 배경이 밝으면 진한 색으로 자동 전환. */
-    private fun drawIcon(canvas: Canvas, r: Float, w: Float, alpha: Float, blob: DockBlob?, iconScale: Float = 1f) {
+    private fun drawIcon(
+        canvas: Canvas,
+        r: Float,
+        w: Float,
+        alpha: Float,
+        blob: DockBlob?,
+        iconScale: Float,
+        cx: Float,
+        cy: Float,
+        dockWall: DockWall
+    ) {
         // 도킹 상태에서는 원 중심이 벽 쪽(0.92R)에 있어 아이콘이 벽에 쏠려 보이지 않게 살짝 안쪽으로 민다
-        var icx = centerX
+        var icx = cx
         if (blob != null && blob.attachAngleDeg >= MIN_ATTACH_DEG) {
             val inward = ICON_DOCK_INSET_FACTOR * r *
                 (blob.attachAngleDeg / 90f).coerceIn(0f, 1f) * (1f - blob.stretch.coerceIn(0f, 1f))
-            icx += if (wall == DockWall.LEFT) inward else -inward
+            icx += if (dockWall == DockWall.LEFT) inward else -inward
         }
         canvas.save()
         if (blob != null) {
-            val wallX = if (wall == DockWall.RIGHT) w else 0f
-            canvas.scale(bodyScaleX, bodyScaleY, wallX, centerY)
+            val wallX = if (dockWall == DockWall.RIGHT) w else 0f
+            canvas.scale(bodyScaleX, bodyScaleY, wallX, cy)
         } else {
-            canvas.scale(bodyScaleX, bodyScaleY, centerX, centerY)
+            canvas.scale(bodyScaleX, bodyScaleY, cx, cy)
         }
-        if (iconScale < 0.999f) canvas.scale(iconScale, iconScale, icx, centerY)
+        if (iconScale < 0.999f) canvas.scale(iconScale, iconScale, icx, cy)
         iconPaint.color = ColorMath.iconOnAccent(accentColor)
         iconPaint.alpha = (255 * alpha).roundToInt().coerceIn(0, 255)
         iconPaint.strokeWidth = VoicePulseIcon.strokeWidth(r)
-        VoicePulseIcon.buildPath(pulsePath, icx, centerY, r)
+        VoicePulseIcon.buildPath(pulsePath, icx, cy, r)
         canvas.drawPath(pulsePath, iconPaint)
         canvas.restore()
     }
@@ -466,29 +609,55 @@ class BubbleMetaballView(context: Context) : View(context) {
         canvas.drawPath(silkPath, silkPaint)
     }
 
-    /** v1.4.0: 물방울이 변신한 매트 블랙 거미 — 손가락 밖(오프셋)에서 드래그 방향 회전 + ±6° 걷기 흔들림. */
+    /**
+     * v1.4.0 → v1.5.0: 물방울이 변신한 타란툴라 — 손가락 밖(오프셋)에서 이동 방향 회전(눈이 앞을 본다) +
+     * 아장아장 걷기 포즈(틸트·스쿼시/스트레치·바운스·호흡 맥동).
+     */
     private fun drawSpider(canvas: Canvas, r: Float, morph: Float, alpha: Float) {
-        val bmp = spiderBitmap ?: return
+        val bmp = spiderBitmapFor(spiderSkin) ?: return
         val m = morph.coerceIn(0f, 1f)
         val size = r * SpiderWebGeometry.SPIDER_SIZE_FACTOR * (SPIDER_START_SCALE + (1f - SPIDER_START_SCALE) * m)
         val left = -SpiderWebGeometry.SPIDER_PIVOT_X * size
         val top = -SpiderWebGeometry.SPIDER_PIVOT_Y * size
         spiderDst.set(left, top, left + size, top + size)
         spiderPaint.alpha = (255f * alpha * m).roundToInt().coerceIn(0, 255)
+        val sx = centerX + spiderOffsetX
+        val sy = centerY + spiderOffsetY
         canvas.save()
-        canvas.translate(centerX + spiderOffsetX, centerY + spiderOffsetY)
-        canvas.rotate(spiderRotationDeg + spiderWobbleDeg)
+        // 통통 발걸음 바운스는 수직 축으로 톡톡
+        canvas.translate(sx, sy - gaitBobPx)
+        // 눈이 진행 방향을 정면으로 보도록 회전 + 아장아장 보행 틸트
+        canvas.rotate(spiderRotationDeg + gaitTiltDeg)
+        val scX = gaitScaleX * gaitBreath
+        val scY = gaitScaleY * gaitBreath
+        if (scX != 1f || scY != 1f) canvas.scale(scX, scY)
         canvas.drawBitmap(bmp, null, spiderDst, spiderPaint)
         canvas.restore()
     }
 
+    /** v1.5.0: 이동 중 뒤로 아주 은은하게 남았다 사라지는 작은 실크·발자국 점 2~3개(0.35초). */
+    private fun drawFootprints(canvas: Canvas) {
+        if (footprintList.isEmpty()) return
+        val ink = ColorMath.iconOnAccent(accentColor)
+        for (f in footprintList) {
+            val a = SpiderGait.footprintAlpha(f.ageSec)
+            if (a <= 0.002f) continue
+            val life = (f.ageSec / SpiderGaitSpec.FOOTPRINT_LIFE_SEC).coerceIn(0f, 1f)
+            val rr = dp(SpiderGaitSpec.FOOTPRINT_RADIUS_DP) * (1f - 0.45f * life)
+            footprintPaint.color = withAlpha(ink, (a * 255f).roundToInt().coerceIn(0, 255))
+            // 작은 발자국 한 쌍처럼 아주 옅은 점 두 개
+            canvas.drawCircle(f.x - rr * 0.9f, f.y, rr * 0.85f, footprintPaint)
+            canvas.drawCircle(f.x + rr * 0.9f, f.y - rr * 0.55f, rr * 0.85f, footprintPaint)
+        }
+    }
+
     /**
-     * v1.4.0 풀 🕸 웹 — 화면 끝까지 꽉 차는 선명한 거미줄.
+     * v1.4.0 → v1.5.0 풀 🕸 웹 — 화면 끝까지 꽉 차는 더 짙고 선명한 거미줄.
      *  - 중심 = 도킹 앵커를 화면 중앙 쪽으로 [SpiderWebGeometry.CENTER_BIAS] 만큼 당긴 편향점
      *  - 최대 반지름 = 중심에서 가장 먼 모서리까지([SpiderWebGeometry.coverRadius]) → 네 모서리 끝까지 닿는다
      *  - 방사선 12가닥(360° 균등) + 오목한 동심 나선 8겹(가닥 사이 제어점은 중심 쪽 RING_SAG)
      *  - 거미 시각 중심과 가까운 가닥은 장력 제어점으로 휜다(quadratic bezier)
-     *  - 어두운 받침(+1.0dp, α×0.55) + 밝은/테마 대비 실선(1.6dp, 최대 α 0.85) 이중 톤
+     *  - v1.5.0: 어두운 받침(+1.2dp, α×0.68) + 밝은/테마 대비 실선(2.0dp, 최대 α 0.96) 이중 톤
      */
     private fun drawWeb(canvas: Canvas, r: Float, w: Float) {
         val p = webProgress.coerceIn(0f, 1f)
@@ -736,12 +905,12 @@ class BubbleMetaballView(context: Context) : View(context) {
         const val DROP_MORPH_SHRINK = 0.18f
         /** 거미 등장 시작 스케일(진행도 1에서 1.0). */
         const val SPIDER_START_SCALE = 0.55f
-        /** 웹 실선 두께(dp, 1.5~1.8 범위). */
-        const val WEB_STROKE_DP = 1.6f
-        /** 웹 어두운 받침(그림자) 두께 추가분(dp). */
-        const val WEB_SHADOW_EXTRA_DP = 1.0f
-        /** 웹 어두운 받침 알파 배수. */
-        const val WEB_SHADOW_ALPHA = 0.55f
+        /** 웹 실선 두께(dp, v1.5.0: 1.6 → 2.0dp — 조금 더 짙게). */
+        const val WEB_STROKE_DP = 2.0f
+        /** 웹 어두운 받침(그림자) 두께 추가분(dp, 1.0 → 1.2). */
+        const val WEB_SHADOW_EXTRA_DP = 1.2f
+        /** 웹 어두운 받침 알파 배수(0.55 → 0.68). */
+        const val WEB_SHADOW_ALPHA = 0.68f
         /** 실크 라인 두께(dp). */
         const val SILK_STROKE_DP = 1.4f
         /** 실크 라인 최대 알파. */

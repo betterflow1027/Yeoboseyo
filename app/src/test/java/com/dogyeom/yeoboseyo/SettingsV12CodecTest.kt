@@ -14,7 +14,7 @@ class SettingsV12CodecTest {
     @Test
     fun `long press settings toggle is on by default`() {
         assertTrue(AppSettings().longPressSettingsEnabled)
-        assertEquals(13, SettingsCodec.FIELD_COUNT)
+        assertEquals(15, SettingsCodec.FIELD_COUNT)
     }
 
     @Test
