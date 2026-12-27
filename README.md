@@ -1,15 +1,41 @@
-# 여보세요 (Yeoboseyo) v1.2.0
+# 여보세요 (Yeoboseyo) v1.2.1
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.2.0` (`versionCode 5`)
+- 버전: `1.2.1` (`versionCode 6`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.2.1 변경 사항
+
+v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해 억지로 붙여놓은 느낌", "마이크 모양이 좀 촌스러워")을 반영해 **도킹 모양과 버블 아이콘**을 다듬었습니다. 동작·물리·설정은 v1.2.0 그대로입니다.
+
+### 1. 완만한 물방울 도킹 — 꺾임 0% 접선 원호 단일 Path, 테두리 이음새 제거
+- **버블을 벽에 바짝**: 도킹 시 버블 중심이 벽에서 **`0.92R`** (`DOCK_SINK_FACTOR = 0.08`, 벽으로 살짝 파고듦). 기존처럼 10dp 여백에서 목이 길게 빠지지 않는다. 도킹된 버블 창의 좌상단 x 도 `0.08R`(몇 px)만큼 화면 밖으로 나가고, 저장 위치 판정은 `bubbleY ≥ 0` 으로 바꿔 왼쪽 벽의 음수 x 가 사라지지 않게 했습니다.
+- **버블 원과 벽 직선에 동시에 정확히 접하는 원호(G1 연속)**: 위/아래 어깨는 반지름 **ρ = 0.92R** 인 원호 — 벽 접점 높이 `h = 1.92R`, 원 부착각 `θ = 90°`(원의 꼭대기). 벽 → 원호 → 원 → 원호 → 벽, 모든 이음점에서 접선이 일치해 꺾임이 0%입니다. `MetaballGeometry.blob()` 이 ρ·h·부착각을 풀고(`acos`, 제어점 기반 베지어 제거) 뷰는 `Path.arcTo` 만으로 하나의 닫힌 `Path` 를 만듭니다.
+- **완전 매트 단색(이음새 0)**: 본체·필렛을 같은 색의 단일 `Path` 에 `drawPath` **한 번**으로 채우고, v1.2.0 의 흰 테두리(rim, 2dp White60 stroke)를 제거했습니다. 드롭 섀도우도 넣지 않아 이음새·겹침이 없습니다.
+- **끌어떼기·스냅은 그대로**: 같은 접선 원호 모델에서 목 반높이 `n` 이 `R`(도킹) → `0.05R`(끊기기 직전)로 가늘어지며 액체 다리가 늘어나고, 부착 각도 `90° → 약 38°` 로 벽 쪽으로 모입니다. 벽~버블 간격이 **`2.4R`** (`BRIDGE_SNAP_FACTOR`)을 넘으면 기존처럼 '톡' 끊김 + 두 박자 햅틱(`vibrateSnap`) + `SquashStretch.snapBack()` 원형 복귀, 놓으면 속도 반영 스프링 스냅(700px/s 기준) + 착지 스쿼시·찰랑임. 착지 스쿼시는 벽 선을 축으로 스케일해 접선 연속을 유지하고, 필렛은 `θ = θ_full · fillet` 으로 0.12초에 걸쳐 차오릅니다.
+- 미리보기(같은 수식의 Python 렌더): `/workspace/tmp/yeoboseyo-v121-preview.png` — 도킹 좌/우 · 자유 원 · 밝은 테마 · 끌어떼기 12~99% · 착지 필렛.
+
+### 2. 버블 아이콘 → `4. 보이스 펄스 라인`
+- 스탠드 마이크 드로어블(`ic_stat_mic`/micDrawable)을 버블에서 제거하고 `overlay/VoicePulseIcon.kt` 의 파형 글리프로 교체했습니다.
+  - 꼭짓점(R 기준 비율): `(-0.48, 0) → (-0.26, 0) → (-0.14, -0.34) → (-0.01, 0.38) → (0.12, -0.24) → (0.24, 0.14) → (0.34, 0) → (0.48, 0)`
+  - 둥근 선 끝·이음(`Cap.ROUND`/`Join.ROUND`), 선 두께 약 **`0.095R`**.
+- **색 자동 대비**: 순백 대신 `ColorMath.iconOnAccent()` — 어두운 테마에는 부드러운 오프화이트 **`#E8EAEE`**, 밝은 테마 색(#EAB308·#FFFFFF 등)에는 진한 글자 **`#111827`** 으로 자동 전환합니다.
+- 도킹 시 아이콘을 안쪽으로 최대 `0.06R × (θ/90°) × (1 - stretch)` 만큼 살짝 밀어 벽에 쏠려 보이지 않게 했습니다.
+- `RadialDialView` 중심 버블(길게 누르기 다이얼)도 같은 글리프·같은 자동 대비 색으로 통일합니다. 상태바 알림용 `ic_stat_mic` 은 그대로입니다.
+- 앱 아이콘·기본 테마 `#1F2937`·50색+RGB 피커·5초 꾹 누르기·인앱 모달·SettingsCodec 12필드 등 나머지는 변경 없음.
+
+### 3. 버전·검증
+- 버전 `1.2.1` (`versionCode 6`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`)
+- JVM 단위 테스트 **140건 전부 통과** (v1.2.0 131건 + v1.2.1 9건: `MetaballGeometryTest` 10→14 — 새 도킹 반경 0.92R/1.92R/90°, 모든 stretch 에서 접선(G1) 연속 ①②③, 목 단조 감소·부착각, 필렛 성장, 과도 스프링 안전, 펄스 아이콘 좌표·색 · `V121SourceContractTest` 5 — 접선 원호 모델·단일 매트 Path/테두리 제거·펄스 아이콘·도킹 간격 배선·버전)
+- `lintRelease` **오류 0건** (경고: 기존 7건 + 최신 라이브러리 안내 GradleDependency 4건)
+- APK: `Yeoboseyo-v1.2.1.apk` — **1,188,887 bytes**, SHA-256 `2213865cc2c53a296471e8274f2b30c489ec24e62c1d92b170495ecc0ea0dbab`
 
 ## v1.2.0 변경 사항
 
@@ -176,14 +202,14 @@ app/src/main/java/com/dogyeom/yeoboseyo/
 ├─ core/                  (순수 Kotlin — JVM 단위 테스트 대상)
 │  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled) · SettingsCodec(12필드, 7/8/11필드 하위호환)
 │  │                      · HistoryOps/Codec · BubbleGeometry · SharePlanner · ShareRowOps · ClipboardAction · RecognizerText
-│  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색) · ColorHistoryOps · ShareUiMode
+│  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색·iconOnAccent #E8EAEE/자동 대비) · ColorHistoryOps · ShareUiMode
 │  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest)
-│  ├─ Metaball.kt         MetaballGeometry(도킹 필렛·액체 다리 베지어 파라미터·끊김 임계값 반지름×2.4·stretchProgress)
+│  ├─ Metaball.kt         MetaballGeometry(v1.2.1 접선 원호 도킹 ρ·h·θ — 중심 0.92R·필렛 0.92R·벽 접점 1.92R·부착각 90° — · 목 R→0.05R · 끊김 임계값 반지름×2.4 · stretchProgress)
 │  ├─ BubblePhysics.kt    SpringValue · SquashStretch(착지 스쿼시/스트레치·끊김 복귀) · WallSnapMotion(벽 스냅 스프링+착지 판정)
 │  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
 │  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
 ├─ data/                  AppPrefs(SharedPreferences) · AppRepository(Compose 상태 + 즉시 저장)
-├─ overlay/               FloatingBubbleService(버블·메타볼 물리·캡슐·다이얼·STT·길게/5초 누르기) · BubbleMetaballView(메타볼 캔버스) · RadialDialView(다이얼 캔버스 뷰) · WaveformView · AppInfoLoader
+├─ overlay/               FloatingBubbleService(버블·메타볼 물리·캡슐·다이얼·STT·길게/5초 누르기) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰) · WaveformView · AppInfoLoader
 │                         ShareHelper · ChooserResultReceiver · NotificationHelper
 ├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커)
 ├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
@@ -206,7 +232,7 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **131건 전부 통과** (기존 81건 + v1.2.0 신규 50건)
+- JVM 단위 테스트 **140건 전부 통과** (v1.2.0 까지 131건 + v1.2.1 신규 9건 — `MetaballGeometryTest` 10→14, `V121SourceContractTest` 5)
   - 신규: `MetaballGeometryTest` 10(벽 판정·도킹 간격·끊김 임계값 2.4R·stretch 진행도·필렛/다리 파라미터 단조성·필렛 0~1 보정·해제 시 벽 선택) ·
     `BubblePhysicsTest` 11(스프링 감쇠·언더댐핑 왕복·큰 dt 안정성 · `SquashStretch` 착지/끊김 복귀/보정 · `WallSnapMotion` 착지 1회·충격 속도·반대편 벽·조용한 착지) ·
     `HoldToSettingsGestureTest` 8(400ms 다이얼 · 1~5초 링 선형 증가 · 5초 트리거 1회·소비 · 드래그 취소 · UP 취소 · OFF 시 링/트리거 비활성(다이얼 유지) · 공존 시나리오) ·
@@ -214,20 +240,20 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
     `ColorPickerOpsTest` 5(#HEX/R/G/B 초안·범위 검증·최근 색 MRU·완료 즉시 반영+코덱 왕복·취소 유지) ·
     `V12SourceContractTest` 9(별도 Dialog/AlertDialog 창 제거 · BackHandler/스크림 탭/safeDrawing/카드 탭 소비 · 완료 즉시 저장 배선 · 루트 Box 모달·설정 탭 전환 · 5초 토글 · 메타볼 FLAG_NOT_TOUCHABLE 분리 · 5초 트리거 배선 · 드래그 끊김/스쿼시 배선 · MainActivity 인텐트 처리)
 - Android Lint release: **오류 0건** (경고 7건 — v1.1.0/1.1.1과 동일: API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더 권고. 새 경고 없음)
-- 릴리스 APK: `Yeoboseyo-v1.2.0.apk` (**1,188,887 bytes**, 약 1.19MB)
-  - SHA-256 `afe37c8efb0851a82d125c2fc83df3ab2ff4b1e9ec8afa3c211b77a315de5bf5`
+- 릴리스 APK: `Yeoboseyo-v1.2.1.apk` (**1,188,887 bytes**, 약 1.19MB)
+  - SHA-256 `2213865cc2c53a296471e8274f2b30c489ec24e62c1d92b170495ecc0ea0dbab`
   - 서명: `apksigner verify` 통과(v2), 인증서 `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
     (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.1.1 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
-- 빌드 로그: `/workspace/tmp/yeoboseyo-test-120.log`, `/workspace/tmp/yeoboseyo-lint-120.log`, `/workspace/tmp/yeoboseyo-final-120.log`, `/workspace/tmp/yeoboseyo-build-120.log`
-- 메타볼 곡선 미리보기: `/workspace/tmp/metaball_preview_single.png` (검증용 Python 미리보기 — 앱에는 포함되지 않음)
+- 빌드 로그: `/workspace/tmp/yeoboseyo-test-121.log`, `/workspace/tmp/yeoboseyo-lint-121.log`, `/workspace/tmp/yeoboseyo-build-121.log`
+- 미리보기: `/workspace/tmp/yeoboseyo-v121-preview.png` (v1.2.1 접선 원호 도킹·펄스 아이콘), 이전 `/workspace/tmp/metaball_preview_single.png` (v1.2.0) — 검증용 Python 미리보기, 앱에는 포함되지 않음
 
 ## 설치 후 실기기에서 확인할 것
 
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 
 0. **v1.2.0 컬러 피커 겹침 재확인**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` → 카드 하단 `취소 | 완료` 가 내비게이션 바 **위로** 올라와 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지, 뒤로 가기·바깥 어두운 곳 탭으로 닫히고 테마 색이 바뀌지 않는지 확인합니다. 같은 모달로 바뀐 `어디로 보낼까요?`·`전체 비우기` 확인창도 같습니다.
-0-1. **쫀득한 메타볼**: 버블이 가장자리에 오목한 필렛으로 녹아 붙어 보이는지 → 끌어당기면 액체 다리가 늘어나다 버블 반지름의 약 2.4배 거리에서 '톡' 끊기며 짧은 두 박자 진동과 함께 원형으로 튕겨 돌아오는지 → 놓으면 던진 쪽(빠르게 던지면 반대편 벽)으로 스프링처럼 날아가 붙으면서 가로로 찌그러졌다 찰랑이며 돌아오는지 확인합니다.
+0-1. **쫀득한 메타볼(v1.2.1)**: 버블이 가장자리에 살짝 파고들어 완만한 물방울 언덕으로 붙어 있고(꺾임·테두리 이음새 없음 · 아이콘은 보이스 펄스 라인) → 끌어당기면 액체 다리가 늘어나다 버블 반지름의 약 2.4배 거리에서 '톡' 끊기며 짧은 두 박자 진동과 함께 원형으로 튕겨 돌아오는지 → 놓으면 던진 쪽(빠르게 던지면 반대편 벽)으로 스프링처럼 날아가 붙으면서 가로로 찌그러졌다 찰랑이며 돌아오는지 확인합니다.
 0-2. **5초 꾹 누르기**: 버블을 떼지 않고 4~5초간 누르고 있으면 0.4초에 다이얼이 뜬 뒤 1초쯤부터 버블 테두리에 원형 진행 링이 차오르고, 5초에 뚜렷한 진동과 함께 `여보세요` 설정 탭이 열리는지 확인합니다. 드래그로 끌기 시작하면 링·타이머가 취소되는지, 설정 › `버블 5초 꾹 눌러 설정 열기` 를 끄면 링·5초 동작이 완전히 사라지고 0.4초 다이얼은 그대로인지 확인합니다.
 1. **아이콘·첫 화면**: 런처에 차콜 그레이 배경 + 흰색 수화기·파형 아이콘으로 보이고, 앱을 열면 헤더·스위치·슬라이더가 차콜 그레이인지 확인합니다.
 1-1. **v1.1.1 컬러 피커 하단 버튼**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` 를 열면 `취소 | 완료` 가 내비게이션 바 **위로 16dp 이상 띄워져** 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지 확인합니다. 공유 대상 목록(`어디로 보낼까요?`)과 `전체 비우기` 확인창도 내비게이션 바에 가리지 않는지 봐 주세요.

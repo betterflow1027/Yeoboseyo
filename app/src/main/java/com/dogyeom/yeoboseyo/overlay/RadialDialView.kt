@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
@@ -88,8 +89,13 @@ class RadialDialView(
 
     private var cachedSl: StaticLayout? = null
     private var cachedMessageFor: String? = null
-    private val micDrawable: Drawable? = androidx.core.content.ContextCompat
-        .getDrawable(context, com.dogyeom.yeoboseyo.R.drawable.ic_stat_mic)?.mutate()
+    /** 중심 버블의 '보이스 펄스 라인' 아이콘(v1.2.1) — 버블 오버레이와 같은 글리프. */
+    private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val pulsePath = Path()
 
     fun setAccent(argb: Int) {
         if (accent == argb) return
@@ -324,16 +330,10 @@ class RadialDialView(
         ringPaint.color = OverlayColors.White60
         ringPaint.strokeWidth = dp(2f)
         canvas.drawCircle(cx, cy, r, ringPaint)
-        val icon = micDrawable
-        if (icon != null) {
-            val half = (r * 0.52f)
-            runCatching {
-                icon.setTint(ColorMath.onAccent(accent))
-                iconRect.set((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-                icon.bounds = iconRect
-                icon.draw(canvas)
-            }
-        }
+        pulsePaint.color = ColorMath.iconOnAccent(accent)
+        pulsePaint.strokeWidth = VoicePulseIcon.strokeWidth(r)
+        VoicePulseIcon.buildPath(pulsePath, cx, cy, r)
+        canvas.drawPath(pulsePath, pulsePaint)
     }
 
     private fun drawCloseBadge(canvas: Canvas) {

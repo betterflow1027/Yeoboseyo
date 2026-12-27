@@ -89,7 +89,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
         const val ACTION_REFRESH = "com.dogyeom.yeoboseyo.action.REFRESH"
 
         private const val BUBBLE_BASE_DP = 56
-        private const val EDGE_MARGIN_DP = 10
         private const val TOP_MARGIN_DP = 56
         private const val BOTTOM_RESERVED_DP = 96
         private const val LONG_PRESS_MS = HoldSettingsSpec.LONG_PRESS_MS
@@ -317,6 +316,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
         (dp(BUBBLE_BASE_DP) * sizePct.coerceIn(AppSettings.MIN_SIZE_PCT, AppSettings.MAX_SIZE_PCT) / 100f)
             .toInt().coerceAtLeast(dp(20))
 
+    /**
+     * v1.2.1 완만한 물방울 도킹: 버블 중심이 벽에서 `0.92R` 만큼만 떨어져 살짝 파고든다.
+     * 도킹된 버블 창의 좌상단 x 는 벽에서 이 값(양수)만큼 화면 밖으로 나간다(왼쪽 벽 -inset, 오른쪽 벽 sw-size+inset).
+     * BubbleGeometry.snap/snapToWall 은 '화면 안쪽 여백(edgeMargin)'을 받으므로 음수로 넘긴다.
+     */
+    private fun dockInsetPx(sizePx: Int): Int =
+        (sizePx / 2f * MetaballGeometry.DOCK_SINK_FACTOR).roundToInt()
+
+    private fun dockEdgeMargin(sizePx: Int): Int = -dockInsetPx(sizePx)
+
     private fun overlayType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     private fun onScreenChanged() {
@@ -325,7 +334,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val (sw, sh) = screenSize()
         val snapped = BubbleGeometry.snap(
             lp.x, lp.y, lp.width, sw, sh,
-            dp(EDGE_MARGIN_DP), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
+            dockEdgeMargin(lp.width), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
         )
         lp.x = snapped.first
         lp.y = snapped.second
@@ -369,10 +378,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
 
         val (sw, sh) = screenSize()
-        val edge = dp(EDGE_MARGIN_DP)
+        // 도킹 x 가 왼쪽 벽에서 -1px 안팎(음수)일 수 있으므로 저장 여부는 y(기본 -1, 실제는 topMargin 이상)로 판단한다
+        val edge = dockEdgeMargin(sizePx)
         val top = dp(TOP_MARGIN_DP)
         val bottom = dp(BOTTOM_RESERVED_DP)
-        val pos = if (s.bubbleX >= 0 && s.bubbleY >= 0) {
+        val pos = if (s.bubbleY >= 0) {
             BubbleGeometry.snap(s.bubbleX, s.bubbleY, sizePx, sw, sh, edge, top, bottom)
         } else {
             BubbleGeometry.defaultPosition(sizePx, sw, sh, edge, top, bottom)
@@ -461,7 +471,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val (sw, _) = screenSize()
         v.screenW = sw.toFloat()
         v.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-        v.setDock(dockWall, attachedToWall, dp(EDGE_MARGIN_DP).toFloat(), bridgeStretch, filamentFillet)
+        v.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)
         v.setSquash(squash.scaleX, squash.scaleY)
     }
 
@@ -515,7 +525,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         val r = lp.width / 2f
                         dockWall = MetaballGeometry.wallFor(cx, sw.toFloat())
                         val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
-                        attachedToWall = gap <= dp(EDGE_MARGIN_DP) + 1.5f
+                        attachedToWall = gap <= MetaballGeometry.dockGapPx(r) + 1.5f
                         bridgeStretch = 0f
                         filamentFillet = if (attachedToWall) 1f else 0f
                         squash.reset()
@@ -617,7 +627,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val cx = lp.x + lp.width / 2f
         val cy = lp.y + lp.height / 2f
         val r = lp.width / 2f
-        val dockGap = dp(EDGE_MARGIN_DP).toFloat()
+        val dockGap = MetaballGeometry.dockGapPx(r)
         if (attachedToWall) {
             val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
             if (MetaballGeometry.shouldSnapOff(gap, r)) {
@@ -634,7 +644,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         val mv = metaballView ?: return
         mv.setPosition(cx, cy)
-        mv.setDock(dockWall, attachedToWall, dockGap, bridgeStretch, filamentFillet)
+        mv.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)
         ensureFrameLoop()
     }
 
@@ -670,7 +680,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val wall = BubbleGeometry.targetWallForRelease(cx, vx, sw)
         val snapped = BubbleGeometry.snapToWall(
             lp.x, lp.y, size, sw, sh,
-            dp(EDGE_MARGIN_DP), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP), wall
+            dockEdgeMargin(size), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP), wall
         )
         dockWall = wall
         attachedToWall = false
@@ -693,7 +703,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
             vibrateLight()
         }
         if (wallSnap.landed) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
-        val x = wallSnap.currentX.roundToInt().coerceIn(0, (sw - lp.width).coerceAtLeast(0))
+        // 도킹 목표 x 는 벽 밖(왼쪽 -inset, 오른쪽 sw-size+inset)으로 살짝 나가므로 그만큼도 허용한다
+        val inset = dockInsetPx(lp.width)
+        val x = wallSnap.currentX.roundToInt().coerceIn(-inset, sw - lp.width + inset)
         val y = wallSnap.currentY.roundToInt().coerceIn(0, (sh - lp.height).coerceAtLeast(0))
         if (lp.x != x || lp.y != y) {
             lp.x = x
@@ -703,7 +715,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         if (wallSnap.active) {
             filamentFillet = snapFillet
             metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-            metaballView?.setDock(dockWall, wallSnap.landed, dp(EDGE_MARGIN_DP).toFloat(), 0f, snapFillet)
+            metaballView?.setDock(dockWall, wallSnap.landed, 0f, snapFillet)
         } else {
             finishWallSnap(lp)
         }
@@ -719,7 +731,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         snapFillet = 1f
         dockWall = wallSnap.wall
         metaballView?.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
-        metaballView?.setDock(dockWall, true, dp(EDGE_MARGIN_DP).toFloat(), 0f, 1f)
+        metaballView?.setDock(dockWall, true, 0f, 1f)
         AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
     }
 
@@ -765,7 +777,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
             val (sw, sh) = screenSize()
             val snapped = BubbleGeometry.snap(
                 lp.x, lp.y, sizePx, sw, sh,
-                dp(EDGE_MARGIN_DP), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
+                dockEdgeMargin(sizePx), dp(TOP_MARGIN_DP), dp(BOTTOM_RESERVED_DP)
             )
             lp.x = snapped.first
             lp.y = snapped.second

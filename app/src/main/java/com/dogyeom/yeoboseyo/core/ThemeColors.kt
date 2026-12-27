@@ -19,6 +19,8 @@ object ColorMath {
     const val WHITE: Int = 0xFFFFFFFF.toInt()
     const val BLACK: Int = 0xFF000000.toInt()
     const val TEXT_DARK: Int = 0xFF111827.toInt()
+    /** 포인트 버블 위 아이콘용 부드러운 오프화이트(v1.2.1) — 순백 대신 은은한 라이트 그레이. */
+    const val ICON_SOFT_WHITE: Int = 0xFFE8EAEE.toInt()
 
     private val HEX6 = Regex("^[0-9A-Fa-f]{6}$")
     private val HEX3 = Regex("^[0-9A-Fa-f]{3}$")
@@ -118,6 +120,12 @@ object ColorMath {
     fun isLight(accent: Int): Boolean = luminance(accent) > 0.2f
 
     fun onAccent(accent: Int): Int = if (isLight(accent)) TEXT_DARK else WHITE
+
+    /**
+     * 포인트 버블 위 보이스 펄스 아이콘 색(v1.2.1) — 어두운 색 위에는 순백 대신 부드러운 오프화이트
+     * (#E8EAEE), 사용자가 밝은 테마 색을 고르면 진한 글자색(TEXT_DARK)으로 자동 전환한다.
+     */
+    fun iconOnAccent(accent: Int): Int = if (isLight(accent)) TEXT_DARK else ICON_SOFT_WHITE
 
     /** WCAG 대비비(1~21) — 두 색 중 밝은 쪽과 어두운 쪽 휘도로 계산한다. */
     fun contrastRatio(a: Int, b: Int): Float {
