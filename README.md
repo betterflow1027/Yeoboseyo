@@ -1,2 +1,107 @@
-# Yeoboseyo
-여보세요 — 어느 화면에서나 플로팅 마이크 1탭으로 말하면 클립보드 복사·최근 공유 앱 1탭 공유 (안드로이드 앱 v1.0.0)
+# 여보세요 (Yeoboseyo) v1.0.0
+
+**어느 화면에서나 초록색 마이크 버블을 한 번 누르고 말하면**, 받아쓴 글이 클립보드에 자동으로 복사되고
+바로 위에 뜬 **최근 공유한 앱**을 한 번 더 눌러 그대로 보낼 수 있는 초경량 안드로이드 앱입니다.
+
+- 패키지: `com.dogyeom.yeoboseyo`
+- 버전: `1.0.0` (`versionCode 1`)
+- 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
+- 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이), 외부 라이브러리·서버 없음
+- 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
+  외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
+
+## 동작 흐름
+
+```
+[앱에서 플로팅 버튼 ON]
+   └─ 권한 3종(다른 앱 위에 표시 · 마이크 · 알림) 확인 → FloatingBubbleService(FGS, microphone) 시작
+        └─ 잔디색(#22C55E) 원형 마이크 버블: 드래그 이동 · 좌우 가장자리 스냅 · 마지막 위치 기억 · 크기/투명도 설정 반영
+
+[버블 1탭]
+   └─ 하단에 슬림한 다크 캡슐이 열리고 SpeechRecognizer(ko-KR) 실시간 인식 시작
+        · 실시간 파형 + 인식 중인 글자 즉시 표시
+        · '완료'를 누르면 바로 정지
+
+[인식 완료(자동 종료 또는 완료 탭)]
+   ├─ 1) 클립보드에 자동 복사 + "✓ 클립보드 복사됨" 배지·토스트·짧은 진동
+   ├─ 2) 텍스트 히스토리 자동 기록(설정 ON일 때만, 최신순)
+   ├─ 3) 캡슐 위에 최근 공유한 앱 아이콘 N개(기본 5, 설정 1~10) + '기타'(시스템 공유 시트) 한 줄 표시
+   └─ 4) [복사] [다시] [✕] 버튼
+```
+
+## 주요 기능
+
+| 영역 | 내용 |
+|---|---|
+| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이, 잔디색 `#22C55E` 원형 버블, 드래그·가장자리 스냅·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더(실시간 반영), 메인 화면 ON/OFF 스위치 |
+| 백그라운드 유지 | `FloatingBubbleService` 포그라운드 서비스(`foregroundServiceType="microphone"`), 상시 알림(끄기 액션 포함), `FOREGROUND_SERVICE` · `FOREGROUND_SERVICE_MICROPHONE` · `POST_NOTIFICATIONS` 선언 |
+| 음성 인식 | `SpeechRecognizer` `ko-KR` 기본, 부분 결과(실시간 표시) 사용, 파형은 `onRmsChanged` 반영, 오디오 미저장 |
+| 자동 처리 | 클립보드 자동 복사 + "클립보드 복사됨" 배지/토스트, 텍스트 히스토리 자동 추가(토글), 최근 앱 공유 줄 표시 |
+| 최근 공유 앱(MRU) | 직접 등록 없음. `기타` = `Intent.createChooser(shareIntent, title, pendingIntent.intentSender)` + `ChooserResultReceiver`가 `Intent.EXTRA_CHOSEN_COMPONENT`(ComponentName)를 받아 최근 순 1순위로 저장(최대 10개 기억, 표시 개수는 설정 1~10·기본 5). 같은 앱은 중복 없이 1순위로 이동 |
+| 직접 공유 | 최근 앱 아이콘 탭 → `ACTION_SEND`(`text/plain`)를 해당 컴포넌트/패키지로 호출. 실패(`ActivityNotFoundException`/`SecurityException`) 시 앱만 실행(`getLaunchIntentForPackage`)하거나 "클립보드에 복사돼 있으니 붙여넣어 주세요" 안내로 폴백 |
+| 메인 화면 | 클린 One UI 스타일(흰 라운드 카드, 잔디색 포인트), 상단 `여보세요` 헤더, 플로팅 버튼 스위치, 권한 배지 3종(미허용 시 탭으로 해당 설정 이동), 탭 2개(설정·히스토리), Edge-to-Edge + `WindowInsets.safeDrawing` |
+| 설정 | 크기·투명도 슬라이더, 최근 공유 앱 표시 개수(1~10) 슬라이더, 기억된 최근 앱 미리보기 + **목록 초기화**, 텍스트 히스토리 자동 기록 ON/OFF, 사용법 안내 |
+| 히스토리 | 최신순 목록(일시 표시), 항목별 **1탭 복사 · 공유(최근 앱 또는 '기타' 공유 시트) · 개별 삭제**, 상단 **전체 비우기**(확인 다이얼로그), 최대 500건 보관 |
+
+## 소스 구조
+
+```
+app/src/main/java/com/dogyeom/yeoboseyo/
+├─ core/                  (순수 Kotlin — JVM 단위 테스트 대상)
+│  ├─ AppTarget.kt        공유 대상(패키지/컴포넌트) · MruOps(MRU: 1순위 이동, 1~10 절삭, 초기화, 직렬화)
+│  │                      · AppSettings(범위 보정) · SettingsCodec · HistoryEntry/HistoryOps/HistoryCodec
+│  │                      · BubbleGeometry(가장자리 스냅·기본 위치) · SharePlanner(직접/시트/폴백)
+│  │                      · ClipboardAction · RecognizerText(부분/최종 결과 합치기)
+├─ data/                  AppPrefs(SharedPreferences) · AppRepository(Compose 상태 + 즉시 저장)
+├─ overlay/               FloatingBubbleService(버블·캡슐·STT) · WaveformView · AppInfoLoader
+│                         ShareHelper(ACTION_SEND·createChooser+PendingIntent) · ChooserResultReceiver
+│                         NotificationHelper
+├─ ui/                    Theme.kt · YeoboseyoUi.kt (Compose 메인 화면)
+├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지
+└─ YeoboseyoApp.kt        Application 초기화
+```
+
+## 빌드와 검증
+
+```bash
+export JAVA_HOME=/workspace/.toolchain/jdk-17.0.21.1+2
+export ANDROID_HOME=/workspace/.toolchain/android-sdk
+export GRADLE_USER_HOME=/workspace/.gradle-home
+/workspace/.toolchain/gradle-8.7/bin/gradle --offline \
+  :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
+```
+
+- JVM 단위 테스트 **43건 통과** (`MruOpsTest` 11 · `HistoryTest` 9 · `ShareLogicTest` 6 · `BubbleGeometryTest` 5 ·
+  `ClipboardActionTest` 4 · `RecognizerTextTest` 4 · `SettingsTest` 4)
+- Android Lint release: **오류 0건** (경고 10건 — API 레벨 안내·문자열/리소스 권고 수준)
+- 릴리스 APK: `Yeoboseyo-v1.0.0.apk` (약 1.04MB), 서명 키는 저장소 밖 `../.keys/yeoboseyo-release.jks`
+  (환경변수 `YEOBOSEYO_STORE_FILE` 등으로도 주입 가능, 없으면 unsigned 빌드)
+
+## 설치 후 실기기에서 확인할 것
+
+에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시(폴드8 등)에서 아래를 확인해 주세요.
+
+1. 앱 실행 → **플로팅 버튼** 스위치 ON → `다른 앱 위에 표시` 설정으로 이동해 허용 → 돌아오면 `마이크` →
+   `알림` 권한을 차례로 묻습니다. 세 배지가 모두 초록색이면 버블이 화면에 떠 있습니다.
+2. 다른 앱(카카오톡·메모 등)을 열고 **버블을 한 번 탭** → 하단 다크 캡슐이 열리고 "듣고 있어요…" 표시 →
+   한국어로 말하면 글자가 실시간으로 찍힙니다. 말이 끝나면 자동 종료(또는 `완료` 탭).
+3. 인식이 끝나면 `✓ 클립보드 복사됨` 배지가 뜨고 다른 앱 입력창에 붙여넣기가 되는지 확인합니다.
+4. 캡슐 위 **`기타`** 를 눌러 시스템 공유 시트에서 앱(예: 카카오톡·삼성 메모)을 고른 뒤, 다시 버블을 탭해
+   말하면 그 앱이 **최근 공유 앱 1순위**로 아이콘과 함께 뜨는지 확인합니다.
+5. 설정 탭에서 **크기·투명도** 슬라이더를 움직이면 떠 있는 버블에 바로 반영되는지, **표시 개수**를 바꾸면
+   캡슐 위 아이콘 수가 바뀌는지, **목록 초기화** 후에는 `기타`만 남는지 확인합니다.
+6. 히스토리 탭에서 항목별 **복사/공유/삭제** 와 **전체 비우기** 확인 다이얼로그를 확인합니다.
+7. 버블을 끌어 옮긴 뒤 좌우 가장자리에 붙고, 앱을 다시 열어도 같은 위치에 뜨는지 확인합니다.
+
+### 알려진 한계·참고
+
+- **시스템 음성 인식 서비스가 필요합니다.** 구글 앱(또는 제조사 음성 인식 서비스)이 없는 기기·계정에서는
+  "이 기기에는 음성 인식 서비스가 없어요"로 안내됩니다. 일부 기기는 첫 인식 시 모델 다운로드를 요청할 수 있습니다.
+- Android 14/15/16의 마이크 포그라운드 서비스 규칙에 따라 **앱 화면에서 스위치를 켤 때** 서비스가 시작됩니다
+  (백그라운드에서 자동 시작하지 않음). 기기가 서비스를 종료하면 배터리 최적화에서 '제한 없음'으로 둬 주세요.
+- 삼성 등 일부 제조사는 공유 시트에서 고른 앱을 `EXTRA_CHOSEN_COMPONENT` 로 돌려주지 않고 자체
+  "최근 항목" UI만 보여 줄 수 있습니다. 이 경우 `기타`로 고른 앱이 최근 목록에 자동으로 쌓이지 않을 수 있어
+  실기기 확인이 필요합니다.
+- 공유를 시작하면 대상 앱 화면을 가리지 않도록 캡슐이 자동으로 접힙니다(버블은 남음). 글은 이미 클립보드와
+  히스토리에 남아 있습니다.
+- 알림 권한을 거부해도 플로팅 서비스는 동작하지만 상시 알림은 보이지 않습니다.

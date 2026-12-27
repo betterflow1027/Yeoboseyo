@@ -1,0 +1,283 @@
+package com.dogyeom.yeoboseyo.core
+
+import java.util.Base64
+
+/**
+ * 공유 대상 앱 하나(패키지 + 선택적 액티비티).
+ * ComponentName.flattenToString() 형식인 "pkg/cls" 또는 패키지 이름만으로 직렬화한다.
+ */
+data class AppTarget(val packageName: String, val className: String? = null) {
+
+    /** 저장용 문자열. 클래스가 없으면 패키지 이름만 남긴다. */
+    fun flatten(): String =
+        if (className.isNullOrEmpty()) packageName else "$packageName/$className"
+
+    companion object {
+        fun parse(raw: String?): AppTarget? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.trim().split('/', limit = 2)
+            val pkg = parts[0].trim()
+            if (pkg.isEmpty() || !pkg.contains('.')) return null
+            val cls = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            return AppTarget(pkg, cls)
+        }
+    }
+}
+
+/** 최근 공유한 앱 MRU 목록 조작(순수 로직). */
+object MruOps {
+    const val MIN_LIMIT = 1
+    const val MAX_LIMIT = 10
+    const val DEFAULT_LIMIT = 5
+
+    fun clampLimit(n: Int): Int = n.coerceIn(MIN_LIMIT, MAX_LIMIT)
+
+    /**
+     * [target]을 최근 사용 1순위로 올린다.
+     * 같은 패키지의 기존 항목은 지우고(액티비티가 달라도 같은 앱으로 본다), [limit]개에서 자른다.
+     */
+    fun touch(current: List<AppTarget>, target: AppTarget, limit: Int): List<AppTarget> {
+        val kept = current.filterNot { it.packageName == target.packageName }
+        return (listOf(target) + kept).take(clampLimit(limit))
+    }
+
+    /** 화면에 보여 줄 앞의 [limit]개(설정 개수 1~10). */
+    fun visible(current: List<AppTarget>, limit: Int): List<AppTarget> =
+        current.take(clampLimit(limit))
+
+    fun reset(): List<AppTarget> = emptyList()
+
+    fun encode(list: List<AppTarget>): String =
+        list.joinToString("\n") { it.flatten() }
+
+    fun decode(raw: String?): List<AppTarget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<AppTarget>()
+        for (line in raw.split('\n')) {
+            val target = AppTarget.parse(line) ?: continue
+            if (seen.add(target.packageName)) out.add(target)
+        }
+        return out
+    }
+}
+
+/** 앱 설정값(순수 데이터)과 범위 보정. */
+data class AppSettings(
+    val bubbleSizePct: Int = 60,
+    val bubbleAlphaPct: Int = 85,
+    val recentCount: Int = MruOps.DEFAULT_LIMIT,
+    val historyEnabled: Boolean = true,
+    val bubbleEnabled: Boolean = false,
+    val bubbleX: Int = -1,
+    val bubbleY: Int = -1
+) {
+    fun sanitized(): AppSettings = copy(
+        bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
+        bubbleAlphaPct = bubbleAlphaPct.coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT),
+        recentCount = MruOps.clampLimit(recentCount)
+    )
+
+    companion object {
+        const val MIN_SIZE_PCT = 40
+        const val MAX_SIZE_PCT = 100
+        const val MIN_ALPHA_PCT = 30
+        const val MAX_ALPHA_PCT = 100
+    }
+}
+
+object SettingsCodec {
+    fun encode(s: AppSettings): String {
+        val v = s.sanitized()
+        return listOf(
+            v.bubbleSizePct, v.bubbleAlphaPct, v.recentCount,
+            if (v.historyEnabled) 1 else 0,
+            if (v.bubbleEnabled) 1 else 0,
+            v.bubbleX, v.bubbleY
+        ).joinToString("|")
+    }
+
+    fun decode(raw: String?): AppSettings {
+        val def = AppSettings()
+        if (raw.isNullOrBlank()) return def
+        val p = raw.split('|')
+        if (p.size < 7) return def
+        return AppSettings(
+            bubbleSizePct = p[0].toIntOrNull() ?: def.bubbleSizePct,
+            bubbleAlphaPct = p[1].toIntOrNull() ?: def.bubbleAlphaPct,
+            recentCount = p[2].toIntOrNull() ?: def.recentCount,
+            historyEnabled = (p[3].toIntOrNull() ?: 1) != 0,
+            bubbleEnabled = (p[4].toIntOrNull() ?: 0) != 0,
+            bubbleX = p[5].toIntOrNull() ?: -1,
+            bubbleY = p[6].toIntOrNull() ?: -1
+        ).sanitized()
+    }
+}
+
+/** 변환된 텍스트 히스토리 한 항목(오디오 파일은 저장하지 않는다). */
+data class HistoryEntry(val id: String, val text: String, val timestamp: Long)
+
+object HistoryOps {
+    const val MAX_ENTRIES = 500
+
+    /** 자동 기록이 켜져 있고 내용이 있을 때만 맨 앞(최신)에 추가한다. */
+    fun add(
+        entries: List<HistoryEntry>,
+        text: String,
+        now: Long,
+        enabled: Boolean,
+        id: String
+    ): List<HistoryEntry> {
+        val clean = text.trim()
+        if (!enabled || clean.isEmpty()) return entries
+        return (listOf(HistoryEntry(id, clean, now)) + entries).take(MAX_ENTRIES)
+    }
+
+    fun delete(entries: List<HistoryEntry>, id: String): List<HistoryEntry> =
+        entries.filterNot { it.id == id }
+
+    fun clear(entries: List<HistoryEntry>): List<HistoryEntry> = emptyList()
+}
+
+object HistoryCodec {
+    fun encode(entries: List<HistoryEntry>): String =
+        entries.joinToString("\n") { e ->
+            val b64 = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(e.text.toByteArray(Charsets.UTF_8))
+            "${e.id}|${e.timestamp}|$b64"
+        }
+
+    fun decode(raw: String?): List<HistoryEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<HistoryEntry>()
+        for (line in raw.split('\n')) {
+            val p = line.split('|', limit = 3)
+            if (p.size != 3) continue
+            val ts = p[1].toLongOrNull() ?: continue
+            val text = runCatching {
+                String(Base64.getUrlDecoder().decode(p[2]), Charsets.UTF_8)
+            }.getOrNull() ?: continue
+            if (p[0].isBlank() || text.isBlank()) continue
+            out.add(HistoryEntry(p[0], text, ts))
+        }
+        return out
+    }
+}
+
+/** 플로팅 버블 위치 계산(가장자리 스냅·기본 위치). */
+object BubbleGeometry {
+    /**
+     * 드래그가 끝난 버블을 가까운 좌우 가장자리로 붙이고, 세로는 화면 안(topMargin~바닥 예약)으로 가둔다.
+     * @return (x, y) — 버블 좌상단 픽셀
+     */
+    fun snap(
+        x: Int,
+        y: Int,
+        size: Int,
+        screenW: Int,
+        screenH: Int,
+        edgeMargin: Int,
+        topMargin: Int,
+        bottomReserved: Int
+    ): Pair<Int, Int> {
+        val maxX = (screenW - size - edgeMargin).coerceAtLeast(edgeMargin)
+        val maxY = (screenH - size - bottomReserved).coerceAtLeast(topMargin)
+        val centerX = x + size / 2
+        val snappedX = if (centerX < screenW / 2) edgeMargin else maxX
+        val clampedY = y.coerceIn(topMargin, maxY)
+        return snappedX to clampedY
+    }
+
+    fun defaultPosition(
+        size: Int,
+        screenW: Int,
+        screenH: Int,
+        edgeMargin: Int,
+        topMargin: Int,
+        bottomReserved: Int
+    ): Pair<Int, Int> {
+        val x = (screenW - size - edgeMargin).coerceAtLeast(edgeMargin)
+        val maxY = (screenH - size - bottomReserved).coerceAtLeast(topMargin)
+        val y = ((screenH - size) * 55 / 100).coerceIn(topMargin, maxY)
+        return x to y
+    }
+}
+
+/** 공유 동작 계획과 실패 폴백(순수 로직). */
+sealed interface SharePlan {
+    data class Direct(val target: AppTarget) : SharePlan
+    data object SystemSheet : SharePlan
+}
+
+enum class ShareOutcome {
+    /** 최근 앱으로 직접 전송됨 */
+    SENT,
+    /** 시스템 공유 시트(기타)를 열었음 */
+    SHEET_OPENED,
+    /** 직접 전송에 실패해 앱만 실행함 */
+    APP_OPENED,
+    /** 앱 실행도 안 돼 클립보드 안내만 남김 */
+    CLIPBOARD_ONLY
+}
+
+object SharePlanner {
+    const val FALLBACK_TOAST = "클립보드에 복사돼 있으니 붙여넣어 주세요"
+
+    fun planForRecent(target: AppTarget): SharePlan = SharePlan.Direct(target)
+    fun planForOthers(): SharePlan = SharePlan.SystemSheet
+
+    /** ACTION_SEND 직접 호출이 ActivityNotFoundException 등으로 실패했을 때의 다음 수 */
+    fun onDirectFailure(canLaunchPackage: Boolean): ShareOutcome =
+        if (canLaunchPackage) ShareOutcome.APP_OPENED else ShareOutcome.CLIPBOARD_ONLY
+
+    fun toastFor(outcome: ShareOutcome): String? = when (outcome) {
+        ShareOutcome.SENT, ShareOutcome.SHEET_OPENED -> null
+        ShareOutcome.APP_OPENED, ShareOutcome.CLIPBOARD_ONLY -> FALLBACK_TOAST
+    }
+}
+
+object ShareText {
+    fun normalize(text: String): String = text.trim()
+
+    fun subjectFor(text: String): String =
+        text.trim().lineSequence().firstOrNull { it.isNotBlank() }?.take(30)
+            ?.ifBlank { "여보세요 텍스트" } ?: "여보세요 텍스트"
+}
+
+/** 클립보드 복사 동작(플랫폼 ClipboardManager 대신 테스트용 sink 를 받는다). */
+interface ClipboardSink {
+    /** @return 실제로 복사됐으면 true */
+    fun copy(label: String, text: String): Boolean
+}
+
+object ClipboardAction {
+    const val COPIED_BADGE = "클립보드 복사됨"
+
+    fun copy(sink: ClipboardSink, text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        return runCatching { sink.copy("여보세요", clean) }.getOrDefault(false)
+    }
+}
+
+/** SpeechRecognizer 결과를 모아 최종 텍스트를 정한다. */
+class RecognizerText {
+    private var partial: String = ""
+
+    fun onPartial(raw: String?) {
+        val t = raw?.trim().orEmpty()
+        if (t.isNotEmpty()) partial = t
+    }
+
+    /** 최종 결과가 비어 있으면 마지막 부분 결과로 대신한다(기기별 편차 대비). */
+    fun onFinal(raw: String?): String {
+        val t = raw?.trim().orEmpty()
+        return if (t.isNotEmpty()) t else partial
+    }
+
+    fun current(): String = partial
+
+    fun reset() {
+        partial = ""
+    }
+}
