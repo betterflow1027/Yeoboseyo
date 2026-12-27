@@ -70,7 +70,9 @@ data class AppSettings(
     val historyEnabled: Boolean = true,
     val bubbleEnabled: Boolean = false,
     val bubbleX: Int = -1,
-    val bubbleY: Int = -1
+    val bubbleY: Int = -1,
+    /** 인식이 끝나면 캡슐 대신 기본 시스템 공유 시트를 바로 연다(기본 OFF). */
+    val autoShareSheet: Boolean = false
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
@@ -87,13 +89,17 @@ data class AppSettings(
 }
 
 object SettingsCodec {
+    /** 현재 저장 필드 수(1.0.1에서 autoShareSheet 1개 추가). */
+    const val FIELD_COUNT = 8
+
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
         return listOf(
             v.bubbleSizePct, v.bubbleAlphaPct, v.recentCount,
             if (v.historyEnabled) 1 else 0,
             if (v.bubbleEnabled) 1 else 0,
-            v.bubbleX, v.bubbleY
+            v.bubbleX, v.bubbleY,
+            if (v.autoShareSheet) 1 else 0
         ).joinToString("|")
     }
 
@@ -109,7 +115,9 @@ object SettingsCodec {
             historyEnabled = (p[3].toIntOrNull() ?: 1) != 0,
             bubbleEnabled = (p[4].toIntOrNull() ?: 0) != 0,
             bubbleX = p[5].toIntOrNull() ?: -1,
-            bubbleY = p[6].toIntOrNull() ?: -1
+            bubbleY = p[6].toIntOrNull() ?: -1,
+            // 1.0.0에 저장된 7필드 값은 autoShareSheet 없음 → 기본 OFF
+            autoShareSheet = (p.getOrNull(7)?.toIntOrNull() ?: 0) != 0
         ).sanitized()
     }
 }
@@ -250,9 +258,40 @@ interface ClipboardSink {
     fun copy(label: String, text: String): Boolean
 }
 
-object ClipboardAction {
-    const val COPIED_BADGE = "클립보드 복사됨"
+/**
+ * 캡슐 공유 줄과 히스토리 공유 다이얼로그에 놓이는 칩 한 개.
+ * [Clipboard] 는 항상 첫 번째(고정)이고, 최근 앱 개수(1~10)에 포함되지 않는다.
+ */
+sealed interface ShareChip {
+    /** 항상 맨 앞에 고정되는 클립보드 복사 칩 */
+    data object Clipboard : ShareChip
 
+    /** 최근 공유한 앱 */
+    data class App(val target: AppTarget) : ShareChip
+
+    /** 시스템 공유 시트('기타') */
+    data object Others : ShareChip
+}
+
+/** 공유 목록([ShareChip] 나열) 순서 계산(순수 로직). */
+object ShareRowOps {
+    const val CLIPBOARD_LABEL = "클립보드"
+    const val OTHERS_LABEL = "기타"
+
+    /** 인식 완료 직후 캡슐 상태 문구(복사됨 배지·토스트 없이 다음 동작만 안내) */
+    const val DONE_STATUS = "보낼 앱이나 클립보드를 누르세요"
+
+    /**
+     * [클립보드](고정 첫 번째) + 최근 앱 [limit]개([MruOps.clampLimit] 로 1~10 보정) + [기타].
+     * 클립보드·기타는 최근 앱 개수에 들어가지 않는다.
+     */
+    fun chips(recent: List<AppTarget>, limit: Int): List<ShareChip> =
+        listOf(ShareChip.Clipboard) +
+            MruOps.visible(recent, limit).map { ShareChip.App(it) } +
+            ShareChip.Others
+}
+
+object ClipboardAction {
     fun copy(sink: ClipboardSink, text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty()) return false

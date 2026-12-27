@@ -76,6 +76,8 @@ import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
 import com.dogyeom.yeoboseyo.core.HistoryEntry
 import com.dogyeom.yeoboseyo.core.MruOps
+import com.dogyeom.yeoboseyo.core.ShareChip
+import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.data.AppRepository
 import com.dogyeom.yeoboseyo.overlay.AppInfoLoader
 import com.dogyeom.yeoboseyo.overlay.FloatingBubbleService
@@ -446,7 +448,8 @@ private fun SettingsTab(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "공유 시트('기타')에서 앱을 고르면 최근 순서로 여기에 자동으로 쌓여요. 직접 등록할 필요 없어요.",
+                    "공유 시트('기타')에서 앱을 고르면 최근 순서로 여기에 자동으로 쌓여요. 직접 등록할 필요 없어요.\n" +
+                        "공유 목록 맨 앞의 '${ShareRowOps.CLIPBOARD_LABEL}'는 항상 고정이고 이 개수에 포함되지 않아요.",
                     fontSize = 12.sp,
                     color = YeoColors.TextDim,
                     lineHeight = 17.sp
@@ -550,6 +553,44 @@ private fun SettingsTab(
 
         Spacer(Modifier.height(10.dp))
 
+        // ── 인식 끝나면 기본 공유 시트 바로 열기 ──
+        SectionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("인식 끝나면 기본 공유 시트 바로 열기", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "카카오톡·Teams 최근 채팅방 바로 공유",
+                        fontSize = 12.sp,
+                        color = YeoColors.TextDim,
+                        lineHeight = 17.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.autoShareSheet,
+                    onCheckedChange = { on ->
+                        AppRepository.updateSettings(context) { it.copy(autoShareSheet = on) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = YeoColors.Green,
+                        checkedBorderColor = YeoColors.Green,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = YeoColors.SwitchOff,
+                        uncheckedBorderColor = YeoColors.SwitchOff
+                    )
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         // ── 사용법 ──
         Box(
             modifier = Modifier
@@ -563,9 +604,10 @@ private fun SettingsTab(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "1. 다른 화면에서 초록색 마이크 버블을 한 번 누르세요\n" +
-                        "2. 말이 끝나면 자동으로 멈추고 클립보드에 복사돼요\n" +
-                        "3. 캡슐 위의 최근 앱을 누르면 바로 전송, '기타'는 공유 시트를 열어요\n" +
-                        "4. 버블은 끌어서 옮기고, 가장자리에 붙으며 마지막 위치를 기억해요",
+                        "2. 말이 끝나면 자동으로 멈추고, 캡슐 위에서 보낼 곳을 고르세요\n" +
+                        "3. '${ShareRowOps.CLIPBOARD_LABEL}'를 누르면 복사, 최근 앱을 누르면 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
+                        "4. 버블은 끌어서 옮기고, 가장자리에 붙으며 마지막 위치를 기억해요\n" +
+                        "5. 설정에서 '인식 끝나면 기본 공유 시트 바로 열기'를 켜면 말이 끝나자마자 공유 시트가 열려요",
                     fontSize = 12.sp,
                     color = Color(0xFF166534),
                     lineHeight = 19.sp
@@ -811,61 +853,77 @@ private fun ShareTargetDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val apps = MruOps.visible(recent, recentCount)
+    // 캡슐 공유 줄과 같은 순서: 클립보드(고정 첫 번째) → 최근 앱 → 기타(공유 시트)
+    val chips = ShareRowOps.chips(recent, recentCount)
+    val hasApps = chips.any { it is ShareChip.App }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("어디로 보낼까요?", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.widthIn(min = 240.dp)) {
-                if (apps.isEmpty()) {
-                    Text(
-                        "최근 공유한 앱이 아직 없어요. '기타'로 공유 시트에서 앱을 고르면 다음부터 여기 1순위로 떠요.",
-                        fontSize = 12.sp,
-                        color = YeoColors.TextDim,
-                        lineHeight = 17.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                apps.forEach { target ->
-                    val label = remember(target.flatten()) { AppInfoLoader.load(context, target).label }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                ShareHelper.shareToTarget(context, target, text)
+                chips.forEach { chip ->
+                    when (chip) {
+                        ShareChip.Clipboard -> ShareDialogRow(
+                            label = ShareRowOps.CLIPBOARD_LABEL,
+                            bold = true,
+                            icon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(YeoColors.GreenSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = YeoColors.GreenDark, modifier = Modifier.size(15.dp))
+                                }
+                            },
+                            onClick = {
+                                val ok = ShareHelper.copyToClipboard(context, text)
+                                if (!ok) Toast.makeText(context, "복사하지 못했어요", Toast.LENGTH_SHORT).show()
                                 onDismiss()
                             }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIcon(target = target, size = 28.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(label, fontSize = 14.sp, color = YeoColors.TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            ShareHelper.shareViaSheet(context, text)
-                            onDismiss()
+                        )
+                        is ShareChip.App -> {
+                            val target = chip.target
+                            val label = remember(target.flatten()) { AppInfoLoader.load(context, target).label }
+                            ShareDialogRow(
+                                label = label,
+                                icon = { AppIcon(target = target, size = 28.dp) },
+                                onClick = {
+                                    ShareHelper.shareToTarget(context, target, text)
+                                    onDismiss()
+                                }
+                            )
                         }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(YeoColors.SurfaceAlt),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, tint = YeoColors.TextDim, modifier = Modifier.size(15.dp))
+                        ShareChip.Others -> ShareDialogRow(
+                            label = "${ShareRowOps.OTHERS_LABEL} · 공유 시트",
+                            bold = true,
+                            icon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(YeoColors.SurfaceAlt),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, tint = YeoColors.TextDim, modifier = Modifier.size(15.dp))
+                                }
+                            },
+                            onClick = {
+                                ShareHelper.shareViaSheet(context, text)
+                                onDismiss()
+                            }
+                        )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text("기타 · 공유 시트", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    if (chip == ShareChip.Clipboard && !hasApps) {
+                        Text(
+                            "최근 공유한 앱이 아직 없어요. '${ShareRowOps.OTHERS_LABEL}'로 공유 시트에서 앱을 고르면 다음부터 여기 1순위로 떠요.",
+                            fontSize = 12.sp,
+                            color = YeoColors.TextDim,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
             }
         },
@@ -873,4 +931,32 @@ private fun ShareTargetDialog(
             TextButton(onClick = onDismiss) { Text("닫기", color = YeoColors.TextDim) }
         }
     )
+}
+
+@Composable
+private fun ShareDialogRow(
+    label: String,
+    bold: Boolean = false,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        icon()
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            fontSize = 14.sp,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            color = YeoColors.TextMain,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }

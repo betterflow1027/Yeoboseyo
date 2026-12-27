@@ -37,7 +37,7 @@ object ShareHelper {
         )
     }
 
-    /** 최근 공유한 앱 하나로 1탭 전송. 실패하면 앱 실행 또는 클립보드 안내로 폴백. */
+    /** 최근 공유한 앱 하나로 1탭 전송. 실패하면 클립보드에 복사해 두고 앱 실행 또는 클립보드 안내로 폴백. */
     fun shareToTarget(context: Context, target: AppTarget, text: String): ShareOutcome {
         val payload = ShareText.normalize(text)
         if (payload.isEmpty()) return ShareOutcome.CLIPBOARD_ONLY
@@ -55,13 +55,15 @@ object ShareHelper {
             AppRepository.touchRecent(context, target)
             ShareOutcome.SENT
         } catch (e: ActivityNotFoundException) {
-            fallback(context, target)
+            fallback(context, target, payload)
         } catch (e: SecurityException) {
-            fallback(context, target)
+            fallback(context, target, payload)
         }
     }
 
-    private fun fallback(context: Context, target: AppTarget): ShareOutcome {
+    private fun fallback(context: Context, target: AppTarget, text: String): ShareOutcome {
+        // 인식 완료 시 자동 복사는 없으므로, 직접 전송이 실패하면 여기서 클립보드에 넣어 둔다.
+        copyToClipboard(context, text)
         val launch = context.packageManager.getLaunchIntentForPackage(target.packageName)
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

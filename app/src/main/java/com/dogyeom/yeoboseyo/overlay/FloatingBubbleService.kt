@@ -48,15 +48,17 @@ import com.dogyeom.yeoboseyo.core.AppTarget
 import com.dogyeom.yeoboseyo.core.BubbleGeometry
 import com.dogyeom.yeoboseyo.core.ClipboardAction
 import com.dogyeom.yeoboseyo.core.ClipboardSink
-import com.dogyeom.yeoboseyo.core.MruOps
 import com.dogyeom.yeoboseyo.core.RecognizerText
+import com.dogyeom.yeoboseyo.core.ShareChip
+import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.data.AppPrefs
 import com.dogyeom.yeoboseyo.data.AppRepository
 import kotlin.math.hypot
 
 /**
  * 다른 앱 위에 뜨는 잔디색 마이크 버블(FGS)과, 버블을 한 번 누르면 열리는
- * 하단 다크 캡슐(실시간 STT → 클립보드 자동 복사 → 최근 공유 앱 1탭 공유)을 담당한다.
+ * 하단 다크 캡슐(실시간 STT → 공유 목록: 클립보드 고정 첫 번째 + 최근 공유 앱 + 기타)을 담당한다.
+ * 인식 완료 시 자동 복사하지 않는다 — '클립보드' 칩을 누를 때만 복사하고 배지·토스트 없이 캡슐을 닫는다.
  * 음성 오디오 파일은 어디에도 저장하지 않는다. 변환된 글자만 히스토리에 남는다.
  */
 class FloatingBubbleService : Service(), RecognitionListener {
@@ -91,7 +93,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
     // ── 캡슐 ────────────────────────────────────────────────
     private var capsuleRoot: LinearLayout? = null
     private var capsuleParams: WindowManager.LayoutParams? = null
-    private var badgeView: TextView? = null
     private var shareScroll: HorizontalScrollView? = null
     private var shareRow: LinearLayout? = null
     private var waveform: WaveformView? = null
@@ -433,7 +434,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val root = capsuleRoot ?: return
         capsuleRoot = null
         capsuleParams = null
-        badgeView = null
         shareScroll = null
         shareRow = null
         waveform = null
@@ -453,22 +453,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         applyCapsuleBottomPadding(root)
 
-        // 1) "✓ 클립보드 복사됨" 배지
-        val badge = TextView(this).apply {
-            textSize = 12f
-            setTextColor(OverlayColors.TextMain)
-            gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#F21C2127"), dp(16).toFloat())
-            setPadding(dp(14), dp(7), dp(14), dp(7))
-            visibility = View.GONE
-            elevation = dp(4).toFloat()
-        }
-        root.addView(badge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8)
-        })
-        badgeView = badge
-
-        // 2) 최근 공유 앱 N개 + 기타 (가로 스크롤)
+        // 1) 공유 목록: 클립보드(고정 첫 번째) + 최근 공유 앱 N개 + 기타 (가로 스크롤)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -487,7 +472,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         shareScroll = scroll
         shareRow = row
 
-        // 3) 다크 캡슐
+        // 2) 다크 캡슐
         val capsule = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(OverlayColors.CapsuleBg, dp(26).toFloat(), Color.parseColor("#26FFFFFF"), dp(1))
@@ -602,10 +587,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
             CapsuleState.DONE -> {
                 top.visibility = View.GONE
                 bottom.visibility = View.VISIBLE
-                bottom.addView(pillButton("복사", OverlayColors.ButtonDark, Color.WHITE) { recopy() })
-                bottom.addView(pillButton("다시", OverlayColors.ButtonDark, Color.WHITE) { restartListening() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(6)
-                })
+                // 복사는 공유 목록 맨 앞의 '클립보드' 칩이 맡는다(하단 복사 버튼 없음).
+                bottom.addView(pillButton("다시", OverlayColors.ButtonDark, Color.WHITE) { restartListening() })
                 bottom.addView(closeIconButton { closeCapsule() }, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
                     marginStart = dp(6)
                 })
@@ -627,7 +610,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
         statusView?.text = "듣고 있어요…"
         statusView?.setTextColor(OverlayColors.GreenSoft)
         textView?.text = ""
-        badgeView?.visibility = View.GONE
         shareScroll?.visibility = View.GONE
         updateActionsRow()
     }
@@ -638,21 +620,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
         statusView?.text = message
         statusView?.setTextColor(Color.parseColor("#FCA5A5"))
         textView?.text = ""
-        badgeView?.visibility = View.GONE
         shareScroll?.visibility = View.GONE
         updateActionsRow()
     }
 
-    // ── 공유 줄(최근 앱 + 기타) ──────────────────────────────
+    // ── 공유 줄(클립보드 고정 + 최근 앱 + 기타) ───────────────
 
     private fun rebuildShareRow() {
         val row = shareRow ?: return
         val scroll = shareScroll ?: return
         row.removeAllViews()
         val s = AppRepository.settings.value
-        val apps = MruOps.visible(AppRepository.recent.value, s.recentCount)
-        for (target in apps) row.addView(buildAppChip(target))
-        row.addView(buildOthersChip())
+        val chips = ShareRowOps.chips(AppRepository.recent.value, s.recentCount)
+        for (chip in chips) {
+            row.addView(
+                when (chip) {
+                    ShareChip.Clipboard -> buildClipboardChip()
+                    is ShareChip.App -> buildAppChip(chip.target)
+                    ShareChip.Others -> buildOthersChip()
+                }
+            )
+        }
 
         // 내용 폭을 재서 화면 폭을 넘을 때만 가로 스크롤
         val rootWidth = capsuleParams?.width ?: screenSize().first
@@ -666,6 +654,41 @@ class FloatingBubbleService : Service(), RecognitionListener {
         lp.width = if (contentW > maxW) maxW else LinearLayout.LayoutParams.WRAP_CONTENT
         lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
         scroll.layoutParams = lp
+    }
+
+    /** '클립보드' 칩: 복사 아이콘 + 라벨. 항상 공유 줄 맨 첫 번째다. */
+    private fun buildClipboardChip(): LinearLayout {
+        val chip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(OverlayColors.ChipBg, dp(19).toFloat())
+            setPadding(dp(7), 0, dp(12), 0)
+            elevation = dp(3).toFloat()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "클립보드에 복사"
+            setOnClickListener { onClipboardChip() }
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_copy_chip)
+            setColorFilter(OverlayColors.Green)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        chip.addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+            marginEnd = dp(6)
+        })
+        val label = TextView(this).apply {
+            text = ShareRowOps.CLIPBOARD_LABEL
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(OverlayColors.ChipText)
+            maxLines = 1
+        }
+        chip.addView(label)
+        chip.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)).apply {
+            marginEnd = dp(6)
+        }
+        return chip
     }
 
     private fun buildAppChip(target: AppTarget): LinearLayout {
@@ -735,6 +758,18 @@ class FloatingBubbleService : Service(), RecognitionListener {
         chip.addView(label)
         chip.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38))
         return chip
+    }
+
+    /**
+     * '클립보드' 칩 탭: 클립보드에 복사 + 짧은 진동만 남기고 캡슐을 닫는다(버블은 유지).
+     * 배지·토스트는 띄우지 않는다 — Android 13+ 는 시스템 기본 클립보드 프리뷰를 보여 준다.
+     */
+    private fun onClipboardChip() {
+        val text = finalText
+        if (text.isBlank()) return
+        val copied = ClipboardAction.copy(clipboardSink, text)
+        if (copied) vibrateLight()
+        closeCapsule()
     }
 
     private fun onShareChip(target: AppTarget) {
@@ -842,18 +877,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
     }
 
-    private fun recopy() {
-        val text = finalText
-        if (text.isBlank()) return
-        val copied = ClipboardAction.copy(clipboardSink, text)
-        if (copied) {
-            badgeView?.text = "✓  ${ClipboardAction.COPIED_BADGE}"
-            badgeView?.visibility = View.VISIBLE
-            Toast.makeText(this, ClipboardAction.COPIED_BADGE, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    /** 인식 완료(또는 완료 탭): 클립보드 복사 → 히스토리 기록 → 최근 앱 공유 줄 표시 */
+    /**
+     * 인식 완료(또는 완료 탭): 히스토리 기록 → (설정에 따라) 공유 목록 표시 또는 기본 공유 시트 바로 열기.
+     * 자동 복사·복사됨 배지·토스트는 없다. 복사는 사용자가 '클립보드' 칩을 누를 때만 한다.
+     */
     private fun completeWith(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) {
@@ -865,24 +892,22 @@ class FloatingBubbleService : Service(), RecognitionListener {
         finalText = text
         waveform?.setActive(false)
 
-        val copied = ClipboardAction.copy(clipboardSink, text)
-        if (copied) {
-            badgeView?.text = "✓  ${ClipboardAction.COPIED_BADGE}"
-            badgeView?.visibility = View.VISIBLE
-            Toast.makeText(this, ClipboardAction.COPIED_BADGE, Toast.LENGTH_SHORT).show()
-        } else {
-            badgeView?.text = "클립보드에 복사하지 못했어요"
-            badgeView?.visibility = View.VISIBLE
-        }
         AppRepository.addHistory(this, text)
+        vibrateLight()
 
-        statusView?.text = if (copied) "복사됨 · 보낼 앱을 누르세요" else "보낼 앱을 누르세요"
+        if (AppRepository.settings.value.autoShareSheet) {
+            // 설정 ON: 캡슐을 접고 기본 시스템 공유 시트를 바로 연다(고른 앱은 EXTRA_CHOSEN_COMPONENT 로 추적).
+            ShareHelper.shareViaSheet(this, text)
+            closeCapsule()
+            return
+        }
+
+        statusView?.text = ShareRowOps.DONE_STATUS
         statusView?.setTextColor(OverlayColors.GreenSoft)
         textView?.text = text
         rebuildShareRow()
         shareScroll?.visibility = View.VISIBLE
         updateActionsRow()
-        vibrateLight()
     }
 
     private fun vibrateLight() {

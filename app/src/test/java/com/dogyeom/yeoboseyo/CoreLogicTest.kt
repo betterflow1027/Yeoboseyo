@@ -11,9 +11,11 @@ import com.dogyeom.yeoboseyo.core.HistoryOps
 import com.dogyeom.yeoboseyo.core.MruOps
 import com.dogyeom.yeoboseyo.core.RecognizerText
 import com.dogyeom.yeoboseyo.core.SettingsCodec
+import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareOutcome
 import com.dogyeom.yeoboseyo.core.SharePlan
 import com.dogyeom.yeoboseyo.core.SharePlanner
+import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -151,6 +153,34 @@ class SettingsTest {
         assertEquals(AppSettings(), SettingsCodec.decode(null))
         assertEquals(AppSettings(), SettingsCodec.decode("garbage"))
         assertEquals(AppSettings(), SettingsCodec.decode("1|2"))
+    }
+
+    @Test
+    fun `auto share sheet toggle is off by default`() {
+        assertFalse(AppSettings().autoShareSheet)
+        assertEquals(SettingsCodec.FIELD_COUNT, SettingsCodec.encode(AppSettings()).split('|').size)
+    }
+
+    @Test
+    fun `codec roundtrip preserves auto share sheet on`() {
+        val s = AppSettings(autoShareSheet = true)
+        val decoded = SettingsCodec.decode(SettingsCodec.encode(s))
+        assertTrue(decoded.autoShareSheet)
+        assertEquals(s, decoded)
+        // 다른 필드도 함께 보존된다
+        val mixed = AppSettings(70, 50, 3, historyEnabled = false, bubbleEnabled = true, bubbleX = 7, bubbleY = 99, autoShareSheet = true)
+        assertEquals(mixed, SettingsCodec.decode(SettingsCodec.encode(mixed)))
+    }
+
+    @Test
+    fun `legacy seven field settings decode with auto share sheet off`() {
+        // v1.0.0 이 저장한 7필드 값 (autoShareSheet 없음)
+        val decoded = SettingsCodec.decode("60|85|5|1|0|-1|-1")
+        assertEquals(AppSettings(), decoded)
+        assertFalse(decoded.autoShareSheet)
+        val legacyOn = SettingsCodec.decode("75|40|8|0|1|12|340")
+        assertEquals(AppSettings(75, 40, 8, historyEnabled = false, bubbleEnabled = true, bubbleX = 12, bubbleY = 340), legacyOn)
+        assertFalse(legacyOn.autoShareSheet)
     }
 }
 
@@ -342,10 +372,63 @@ class ClipboardActionTest {
         }
         assertFalse(ClipboardAction.copy(sink, "내용"))
     }
+}
+
+class ShareRowOpsTest {
+
+    private fun t(pkg: String, cls: String? = null) = AppTarget(pkg, cls)
 
     @Test
-    fun `badge text is fixed`() {
-        assertEquals("클립보드 복사됨", ClipboardAction.COPIED_BADGE)
+    fun `clipboard chip is always the first item`() {
+        val chips = ShareRowOps.chips(listOf(t("com.a"), t("com.b")), limit = 5)
+        assertEquals(ShareChip.Clipboard, chips.first())
+        assertEquals("클립보드", ShareRowOps.CLIPBOARD_LABEL)
+    }
+
+    @Test
+    fun `row is clipboard then recent apps in MRU order then others`() {
+        val recent = listOf(t("com.kakao.talk"), t("com.samsung.android.memo"), t("com.b"))
+        val chips = ShareRowOps.chips(recent, limit = 2)
+        assertEquals(
+            listOf(
+                ShareChip.Clipboard,
+                ShareChip.App(t("com.kakao.talk")),
+                ShareChip.App(t("com.samsung.android.memo")),
+                ShareChip.Others
+            ),
+            chips
+        )
+    }
+
+    @Test
+    fun `clipboard and others are not counted in the recent app limit`() {
+        val recent = (1..10).map { t("com.app$it") }
+        for (limit in 1..10) {
+            val chips = ShareRowOps.chips(recent, limit)
+            // 클립보드 1 + 최근 앱 limit + 기타 1
+            assertEquals(limit + 2, chips.size)
+            assertEquals(limit, chips.count { it is ShareChip.App })
+            assertEquals(ShareChip.Clipboard, chips.first())
+            assertEquals(ShareChip.Others, chips.last())
+        }
+    }
+
+    @Test
+    fun `empty recent list still shows clipboard first and others last`() {
+        assertEquals(listOf(ShareChip.Clipboard, ShareChip.Others), ShareRowOps.chips(emptyList(), limit = 5))
+    }
+
+    @Test
+    fun `out of range limit is clamped like MruOps`() {
+        val recent = (1..12).map { t("com.app$it") }
+        assertEquals(3, ShareRowOps.chips(recent, limit = 0).size)   // 클립보드 + 1 + 기타
+        assertEquals(12, ShareRowOps.chips(recent, limit = 99).size) // 클립보드 + 10 + 기타
+    }
+
+    @Test
+    fun `done status guides to app or clipboard without copy notice`() {
+        assertEquals("보낼 앱이나 클립보드를 누르세요", ShareRowOps.DONE_STATUS)
+        assertFalse(ShareRowOps.DONE_STATUS.contains("복사됨"))
     }
 }
 
