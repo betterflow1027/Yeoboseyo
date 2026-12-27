@@ -3,12 +3,15 @@ package com.dogyeom.yeoboseyo.core
 import kotlin.math.hypot
 
 /**
- * v1.5.1 손맛 보정 — 손가락을 떼는 순간의 던지기 속도 벡터를 정한다 (안드로이드 의존 없음).
+ * v1.5.1 → v1.5.3 손맛 보정 — 손가락을 떼는 순간의 던지기 속도 벡터를 정한다 (안드로이드 의존 없음).
  *
  * `VelocityTracker` 는 손을 떼기 직전에 손가락이 아주 잠깐 멈칫하면 속도가 0 쪽으로 뚝 떨어져,
  * 사용자가 오른쪽 위로 휙 던졌는데도 `nearestEdge` 로 빠져 엉뚱한 벽에 붙는 일이 생긴다.
- * 그래서 최근 표본(최근 100ms 변위, 최근 120ms 연속 프레임 피크)을 함께 쥐고 있다가
+ * 그래서 최근 표본(최근 70ms 변위, 최근 80ms 연속 프레임 피크)을 함께 쥐고 있다가
  * [DockEdgeGeometry.releaseVelocity] 규칙으로 VelocityTracker 값과 합쳐 의도한 방향을 살린다.
+ *
+ * v1.5.3: 보정 구간을 더 짧고 정직하게 좁혔다(최근 변위 100→70ms · 피크 120→80ms) —
+ * **0.11초 이상 손가락을 멈춰 놓고 떼면([STILL_PAUSE_MS]) 절대로 던지지 않고** 원래 도킹 자리로 돌아간다.
  *
  *  - [reset] : ACTION_DOWN 에서 시작
  *  - [add]   : ACTION_MOVE · ACTION_UP 마다 손가락 원시 좌표(rawX/rawY)와 eventTime(ms)을 넣는다
@@ -70,6 +73,31 @@ class ReleaseVelocityTracker(
 
     /** 마지막 표본 시각(ms). 표본이 없으면 0. */
     fun lastTimeMs(): Long = if (size == 0) 0L else ts[at(size - 1)]
+
+    /**
+     * 손가락이 마지막 위치에 **도착한** 시각(ms) — 마지막 표본과 같은 자리([epsPx] 미만)에 머문 꼬리 구간의 시작 시각.
+     * 손을 떼기 직전 [isStillPaused] 의 "멈춰 있던 시간" 은 이 시각부터 잰다.
+     */
+    fun lastMoveTimeMs(epsPx: Float = STILL_EPSILON_PX): Long {
+        if (size < 2) return lastTimeMs()
+        val last = at(size - 1)
+        val lx = xs[last]
+        val ly = ys[last]
+        var arrival = size - 1
+        for (i in size - 2 downTo 0) {
+            val idx = at(i)
+            if (hypot((xs[idx] - lx).toDouble(), (ys[idx] - ly).toDouble()).toFloat() >= epsPx) break
+            arrival = i
+        }
+        return ts[at(arrival)]
+    }
+
+    /**
+     * v1.5.3: 손을 떼기 전 [STILL_PAUSE_MS](110ms) 이상 손가락이 거의 멈춰 있었는지.
+     * 그렇다면 [resolve] 는 어떤 보정도 하지 않고 VelocityTracker 값을 그대로 돌려줘 던지기를 막는다.
+     */
+    fun isStillPaused(upTimeMs: Long, epsPx: Float = STILL_EPSILON_PX): Boolean =
+        (upTimeMs - lastMoveTimeMs(epsPx)) >= STILL_PAUSE_MS
 
     /**
      * 최근 [recentWindowMs] 구간의 **변위 / 시간** 속도(px/s).
@@ -138,9 +166,14 @@ class ReleaseVelocityTracker(
     ): FloatArray {
         val recent = recentVelocity(upTimeMs)
         val peak = peakVelocity(upTimeMs)
-        val v = DockEdgeGeometry.releaseVelocity(
-            vtVx, vtVy, recent[0], recent[1], peak[0], peak[1], thresholdPx
-        )
+        // v1.5.3: 0.11초 이상 멈칫 정지 후 손을 뗐으면 보정하지 않는다 → 안 던짐(원래 자리 복귀)
+        val v = if (isStillPaused(upTimeMs)) {
+            floatArrayOf(vtVx, vtVy)
+        } else {
+            DockEdgeGeometry.releaseVelocity(
+                vtVx, vtVy, recent[0], recent[1], peak[0], peak[1], thresholdPx
+            )
+        }
         val sp = hypot(v[0].toDouble(), v[1].toDouble()).toFloat()
         if (sp > maxSpeedPx && sp > 0f) {
             val k = maxSpeedPx / sp
@@ -150,11 +183,15 @@ class ReleaseVelocityTracker(
     }
 
     companion object {
-        /** 최근 변위 속도 구간(ms). */
-        const val RECENT_WINDOW_MS = 100L
-        /** 프레임 피크 구간(ms). */
-        const val PEAK_WINDOW_MS = 120L
+        /** 최근 변위 속도 구간(ms). v1.5.3: 100 → 70 — 더 짧고 정직하게. */
+        const val RECENT_WINDOW_MS = 70L
+        /** 프레임 피크 구간(ms). v1.5.3: 120 → 80 — 멈칫을 더 엄하게 본다. */
+        const val PEAK_WINDOW_MS = 80L
         /** 피크 계산에 쓰는 연속 표본 최대 간격(ms) — 이보다 성기면 손이 멈춘 구간으로 본다. */
         const val MAX_PEAK_GAP_MS = 40L
+        /** v1.5.3: 멈칫 정지 판정(ms) — 이 이상 손가락이 멈춰 있다 떼면 절대 던지지 않는다(200 → 110). */
+        const val STILL_PAUSE_MS = 110L
+        /** v1.5.3: "거의 멈춤"으로 보는 최소 이동(px) — 이보다 작은 떨림은 정지로 본다. */
+        const val STILL_EPSILON_PX = 1.5f
     }
 }

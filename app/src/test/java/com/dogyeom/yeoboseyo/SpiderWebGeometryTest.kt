@@ -21,12 +21,12 @@ class SpiderWebGeometryTest {
     // ── 진행도 · 알파 ─────────────────────────────────────
 
     @Test
-    fun `drag progress is zero at start and reaches one at 1 point 6 radii`() {
+    fun `drag progress is zero at start and reaches one at 2 radii`() {
         assertEquals(0f, SpiderWebGeometry.dragProgress(0f, r), 1e-6f)
         assertEquals(0f, SpiderWebGeometry.dragProgress(-10f, r), 1e-6f)
         val span = r * SpiderWebGeometry.DRAG_SPAN_FACTOR
-        // v1.5.1: 2.2 → 1.6 — 끌면 더 빨리 거미로 변신
-        assertEquals(1.6f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
+        // v1.5.3: 1.6 → 2.0 — 장력 브릿지와 같이 쭈욱 늘어나다 끊어지는 쫀득함
+        assertEquals(2.0f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
         assertEquals(0.5f, SpiderWebGeometry.dragProgress(span * 0.5f, r), 1e-4f)
         assertEquals(1f, SpiderWebGeometry.dragProgress(span, r), 1e-6f)
         assertEquals(1f, SpiderWebGeometry.dragProgress(span * 3f, r), 1e-6f)

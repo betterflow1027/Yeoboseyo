@@ -189,6 +189,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
     /** v1.5.0: 버블을 손가락으로 누르고 있는 중인지 — 산책 재개 판단용. */
     private var bubbleTouching: Boolean = false
 
+    // ── v1.5.3: 안 던지면 원래 자리 복귀 · 벽 꼭지 탄성 복원 · 타란툴라 뽑힘/팝인 · 맴돌기 ──
+    /** 드래그 시작 시점의 도킹 원점(가장자리·중심) — 안 던지면 여기로 쫀득하게 되돌아가 합진다. */
+    private var originEdge: DockEdge = DockEdge.RIGHT
+    private var originCenterX: Float = 0f
+    private var originCenterY: Float = 0f
+    /** `톡!` 끊긴 직후 벽 쪽 잔여 꼭지의 스프링/감쇠 복원 상태. */
+    private var tailRecoilActive: Boolean = false
+    private var tailRecoilElapsed: Float = 0f
+    private var tailRecoilEdge: DockEdge = DockEdge.RIGHT
+    private var tailRecoilAlong: Float = 0f
+    private var tailRecoilBaseHalfPx: Float = 0f
+    private var tailRecoilLengthPx: Float = 0f
+    /** v1.5.3: 끊김 직후 탄성 팝인 경과(초) — 음수면 이번 드래그에서 아직 팝인 전. */
+    private var spiderPopElapsed: Float = -1f
+    /** v1.5.3: 손가락 정지 시 주변 맴돌기(Orbit) — 정지 누적 시간·각도·직전 손가락 좌표. */
+    private var spiderStillSec: Float = 0f
+    private var spiderOrbitActive: Boolean = false
+    private var spiderOrbitAngle: Float = 0f
+    private var orbitPrevTouchX: Float = 0f
+    private var orbitPrevTouchY: Float = 0f
+
     // ── v1.3.0: 드래그 거미 웹 변신 ──────────────────────────
     /** 설정 스위치(기본 ON) — OFF 면 v1.2.1 물방울 그대로. */
     private var spiderEnabled: Boolean = true
@@ -796,6 +817,18 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         squash.reset()
                         syncMetaballGeometry()
 
+                        // v1.5.3: 드래그 시작 시점의 도킹 원점 저장 — 안 던지면 이 자리로 되돌아간다
+                        originEdge = dockEdge
+                        originCenterX = cx
+                        originCenterY = cy
+                        // v1.5.3: 맴돌기·팝인 상태 초기화
+                        spiderStillSec = 0f
+                        spiderOrbitActive = false
+                        spiderPopElapsed = -1f
+                        orbitPrevTouchX = cx
+                        orbitPrevTouchY = cy
+                        metaballView?.setLiquidHold(false)
+
                         // v1.3.0: 드래그 시작 기준점 · 거미 웹 앵커(도킹했던 가장자리) 저장, 거미 상태 초기화
                         dragStartCx = cx
                         dragStartCy = cy
@@ -888,8 +921,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                             var vx = 0f
                             var vy = 0f
                             tracker?.let { tr ->
-                                // v1.5.1: 1000ms 기준 · 상한 속도로 계산하고, 떼기 직전 멈칫으로 속도가 죽었으면
-                                // 최근 100ms 변위·120ms 피크로 보정한 벡터를 쓴다(던지려던 방향을 놓치지 않게)
+                                // v1.5.1 → v1.5.3: 1000ms 기준 · 상한 속도로 계산하고, 떼기 직전 멈칫으로 속도가 죽었으면
+                                // 최근 70ms 변위·80ms 피크로 보정한 벡터를 쓴다(0.11초+ 멈칫 정지면 보정 없이 안 던짐).
                                 val maxVel = dp(RELEASE_MAX_VELOCITY_DP_S).toFloat()
                                 tr.computeCurrentVelocity(1000, maxVel)
                                 val thresholdPx = DockEdgeGeometry.FLING_THRESHOLD_DP_S * resources.displayMetrics.density
@@ -928,12 +961,15 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 dockEdge, cx, cy, r, fw.toFloat(), fh.toFloat()
             )
             if (MetaballGeometry.shouldSnapOff(gap, r)) {
-                // '톡' — 액체 다리가 임계 거리(v1.5.1: 반지름 × 1.6)를 넘어 끊어진다
+                // '톡' — 액체 다리가 임계 거리(v1.5.3: 반지름 × 2.0)를 넘어 끊어진다
                 attachedToWall = false
                 bridgeStretch = 0f
                 filamentFillet = 0f
                 squash.snapBack()
                 vibrateSnap()
+                // v1.5.3: 벽 쪽에 뾰족하게 남은 잔여 꼭지 탄성 복원 시작 + 타란툴라 뽑힘 팝인
+                startTailRecoil(cx, cy, r)
+                if (spiderEnabled) spiderPopElapsed = 0f
             } else {
                 bridgeStretch = MetaballGeometry.stretchProgress(gap.coerceAtLeast(dockGap), dockGap, r)
                 filamentFillet = 1f
@@ -944,6 +980,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
         mv.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)
         updateSpiderDrag(cx, cy, r)
         ensureFrameLoop()
+    }
+
+    /** v1.5.3: 끊긴 벽·벽을 따라가는 중심 좌표·꼭지 크기를 잡고 스프링 복원을 시작한다. */
+    private fun startTailRecoil(cx: Float, cy: Float, r: Float) {
+        tailRecoilEdge = dockEdge
+        tailRecoilAlong = if (dockEdge.isVertical) cx else cy
+        tailRecoilBaseHalfPx = MetaballGeometry.tailRecoilBaseHalfPx(r)
+        tailRecoilLengthPx = MetaballGeometry.tailRecoilLengthPx(r)
+        tailRecoilElapsed = 0f
+        tailRecoilActive = true
+        syncTailRecoil()
+    }
+
+    /** v1.5.3: 잔여 꼭지 복원 상태를 캔버스에 반영한다. */
+    private fun syncTailRecoil() {
+        val v = metaballView ?: return
+        val p = MetaballGeometry.recoilProgress(tailRecoilElapsed, MetaballGeometry.TAIL_RECOIL_SEC)
+        v.setTailRecoil(
+            tailRecoilActive, tailRecoilEdge, tailRecoilAlong, p,
+            tailRecoilBaseHalfPx, tailRecoilLengthPx
+        )
     }
 
     // ── v1.3.0: 드래그 거미 웹 변신 ─────────────────────────
@@ -977,6 +1034,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         if (p > 0f) {
             if (!spiderDragging) {
                 spiderDragging = true
+                // v1.5.3: 새 드래그 세션 — 맴돌기 정지 누적·궤도 초기화
+                spiderStillSec = 0f
+                spiderOrbitActive = false
+                orbitPrevTouchX = cx
+                orbitPrevTouchY = cy
                 dragGaitPhase = 0f
                 dragGaitEnergy = 0f
                 dragGaitTime = 0f
@@ -1039,6 +1101,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val fade = if (enabledForWeb && active) webFade.coerceIn(0f, 1f) else 0f
         // v1.4.0: 실크 라인은 드래그 중에는 없다 — 손을 떼고 가장자리로 날아가는 동안(착지 전)에만
         val silkOn = spiderEnabled && !roamVisual && SpiderWebGeometry.silkVisible(spiderDragging, spiderInFlight, spiderLanded)
+        // v1.5.3: 당기는 동안에는 액체 본체(벽에 붙은 장력 브릿지)를 유지 — 펄스 아이콘만 뽑힘에 맞춰 페이드아웃
+        v.setLiquidHold(spiderDragging && attachedToWall)
+        // v1.5.3: 타란툴라 스케일 — 끊김 팝인(0.88→1.12→1.0) · 당김(0.55→0.92) · 착지 복귀(0.55→1.0)
+        val spiderScale = when {
+            spiderPopElapsed >= 0f -> SpiderWebGeometry.popInScale(
+                (spiderPopElapsed / SpiderWebGeometry.SPIDER_POP_SECONDS).coerceIn(0f, 1f)
+            )
+            spiderDragging -> SpiderWebGeometry.pullOutScale(spiderMorph)
+            else -> SpiderWebGeometry.landingScale(spiderMorph)
+        }
+        v.setSpiderScale(if (enabledForWeb) spiderScale else 1f)
         v.setSpider(
             morph = if (enabledForWeb) spiderMorph else 0f,
             rotationDeg = spiderRotDeg,
@@ -1054,6 +1127,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
             silkY = silkAnchorY
         )
         // v1.5.0: 아장아장 걷기 포즈(스쿼시·스트레치·틸트·바운스·호흡) + 발자국 점
+        // v1.5.3: 다리 8개 교차 보행용 보행 위상·에너지도 함께 넘긴다
         val gaitPhase = if (roamVisual) roamGaitPhase else dragGaitPhase
         val gaitEnergy = if (roamVisual) roamGaitEnergy else dragGaitEnergy
         val gaitTime = if (roamVisual) roamGaitTime else dragGaitTime
@@ -1062,7 +1136,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
             scaleY = SpiderGait.scaleY(gaitPhase, gaitEnergy),
             tiltDeg = SpiderGait.tiltDeg(gaitPhase, gaitEnergy),
             bobPx = SpiderGait.bobDp(gaitPhase, gaitEnergy) * resources.displayMetrics.density,
-            breathScale = SpiderGait.breathScale(gaitTime, gaitEnergy)
+            breathScale = SpiderGait.breathScale(gaitTime, gaitEnergy),
+            phase = gaitPhase,
+            energy = gaitEnergy
         )
         v.setFootprints(if (roamVisual) roamFootprints.prints else dragFootprints.prints)
         if (roamVisual) {
@@ -1115,6 +1191,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderDirTargetY = 0f
         silkVisible = false
         preyGame.reset()
+        // v1.5.3: 팝인·맴돌기 상태 초기화 + 액체 유지 해제
+        spiderPopElapsed = -1f
+        spiderStillSec = 0f
+        spiderOrbitActive = false
+        metaballView?.setLiquidHold(false)
         syncSpiderState()
     }
 
@@ -1135,15 +1216,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
         // v1.5.0: 산책 중에는 산책 전용 스텝(stepRoam)이 거미를 움직인다
         if (roamActive) return
         if (!spiderEnabled && !roamFading) return
+        // v1.5.3: `톡!` 끊김 직후 탄성 팝인 경과(0.18초)
+        if (spiderPopElapsed >= 0f) {
+            spiderPopElapsed = (spiderPopElapsed + dt).coerceAtMost(SpiderWebGeometry.SPIDER_POP_SECONDS)
+        }
         if (spiderDragging || spiderInFlight) {
             spiderRotDeg = SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)
         }
-        // v1.5.0: 아장아장 걷기 — 버블 중심 이동 거리로 보행 위상·에너지·발자국 점을 갱신한다
+        // v1.5.0: 아장아장 걷기 — 거미 시각 중심(손가락 + 오프셋)의 이동 거리로 보행 위상·에너지·발자국 점을 갱신한다.
+        // v1.5.3: 손가락이 멉줘도 맴돌기(Orbit) 때 거미가 궤도를 돌면 그 이동이 그대로 보행이 된다.
         if (spiderEnabled && (spiderDragging || spiderInFlight || spiderLanded)) {
             val lp = bubbleParams
             if (lp != null) {
-                val cx = lp.x + lp.width / 2f
-                val cy = lp.y + lp.height / 2f
+                val cx = lp.x + lp.width / 2f + spiderOffsetX
+                val cy = lp.y + lp.height / 2f + spiderOffsetY
                 val d = resources.displayMetrics.density
                 val distPx = hypot((cx - dragPrevCx).toDouble(), (cy - dragPrevCy).toDouble()).toFloat()
                 dragPrevCx = cx
@@ -1152,10 +1238,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 if (spiderDragging) {
                     if (distPx > 0.01f) dragGaitPhase = SpiderGait.advancePhase(dragGaitPhase, distPx / d, dt)
                     dragGaitEnergy = SpiderGait.energy(dragGaitEnergy, (distPx / d) / dt.coerceAtLeast(0.001f), dt)
-                    dragFootprints.update(dt, cx + spiderOffsetX, cy + spiderOffsetY, distPx)
+                    dragFootprints.update(dt, cx, cy, distPx)
                 } else {
                     dragGaitEnergy = SpiderGait.energy(dragGaitEnergy, 0f, dt)
-                    dragFootprints.update(dt, cx + spiderOffsetX, cy + spiderOffsetY, 0f)
+                    dragFootprints.update(dt, cx, cy, 0f)
                 }
             }
         }
@@ -1185,6 +1271,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 spiderLandElapsed = 0f
                 silkVisible = false
                 preyGame.reset()
+                // v1.5.3: 팝인·맴돌기 상태 초기화
+                spiderPopElapsed = -1f
+                spiderStillSec = 0f
+                spiderOrbitActive = false
                 if (roamFading) {
                     // v1.5.0: 산책 종료 페이드아웃 완료
                     roamFading = false
@@ -1202,27 +1292,60 @@ class FloatingBubbleService : Service(), RecognitionListener {
      * 같은 프레임에 거미 시각 중심으로 먹잇감을 쓸어 담고(포획 → 15ms 틱 진동 · 점수 저장), 다 잡으면 리스폰한다.
      */
     private fun stepSpiderOffsetAndPrey(dt: Float) {
-        spiderDirX = SpiderOffsetGeometry.smooth(spiderDirX, spiderDirTargetX, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
-        spiderDirY = SpiderOffsetGeometry.smooth(spiderDirY, spiderDirTargetY, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
-        val targetDp = SpiderOffsetGeometry.targetOffsetDp(spiderDirX, spiderDirY)
-        spiderOffsetTargetX = targetDp[0] * resources.displayMetrics.density
-        spiderOffsetTargetY = targetDp[1] * resources.displayMetrics.density
+        val lp = bubbleParams
+        val density = resources.displayMetrics.density
+        val touchX = if (lp != null) lp.x + lp.width / 2f else orbitPrevTouchX
+        val touchY = if (lp != null) lp.y + lp.height / 2f else orbitPrevTouchY
+        // ── v1.5.3: 손가락 정지 판정 — 0.25초 이상 거의 멉춰 있으면(이동 < 6dp = 평균 24dp/s 미만) 주변을 맴돈다 ──
+        if (dt > 0f) {
+            val movePx = hypot((touchX - orbitPrevTouchX).toDouble(), (touchY - orbitPrevTouchY).toDouble()).toFloat()
+            val speedDpS = (movePx / dt.coerceAtLeast(0.001f)) / density
+            spiderStillSec = SpiderOffsetGeometry.orbitStillSec(spiderStillSec, speedDpS, dt)
+        }
+        orbitPrevTouchX = touchX
+        orbitPrevTouchY = touchY
+        if (!spiderOrbitActive && SpiderOffsetGeometry.orbitShouldEngage(spiderStillSec, spiderMorph)) {
+            spiderOrbitActive = true
+            // 지금 오프셋 방향에서 이어서 궤도를 돈다 — 시각적 튐 없음
+            spiderOrbitAngle = kotlin.math.atan2(spiderOffsetY, spiderOffsetX)
+        } else if (spiderOrbitActive && spiderStillSec < SpiderOffsetGeometry.ORBIT_STILL_SEC) {
+            // 손가락이 다시 움직이면 즉시 궤도 해제 → 민첩한 오프셋 추종으로 복귀
+            spiderOrbitActive = false
+        }
+        if (spiderOrbitActive) {
+            spiderOrbitAngle = SpiderOffsetGeometry.orbitAngleStep(spiderOrbitAngle, dt)
+            val orbit = SpiderOffsetGeometry.orbitOffsetDp(spiderOrbitAngle)
+            spiderOffsetTargetX = orbit[0] * density
+            spiderOffsetTargetY = orbit[1] * density
+            // 궤도 접선 방향을 눈이 정면으로 본다(atan2(vy, vx) − 90°)
+            val vel = SpiderOffsetGeometry.orbitVelocityDp(spiderOrbitAngle)
+            spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(vel[0], vel[1])
+        } else {
+            spiderDirX = SpiderOffsetGeometry.smooth(spiderDirX, spiderDirTargetX, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
+            spiderDirY = SpiderOffsetGeometry.smooth(spiderDirY, spiderDirTargetY, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
+            val targetDp = SpiderOffsetGeometry.targetOffsetDp(spiderDirX, spiderDirY)
+            // v1.5.3: 당겨 나오는 동안(morph<1)에는 오프셋이 0 → 68dp 로 자란다 — 물방울 중심에서 뽑혀 나온다
+            val pullScale = spiderMorph.coerceIn(0f, 1f)
+            spiderOffsetTargetX = targetDp[0] * density * pullScale
+            spiderOffsetTargetY = targetDp[1] * density * pullScale
+        }
         spiderOffsetX = SpiderOffsetGeometry.smooth(spiderOffsetX, spiderOffsetTargetX, dt, SpiderOffsetGeometry.SMOOTH_RATE)
         spiderOffsetY = SpiderOffsetGeometry.smooth(spiderOffsetY, spiderOffsetTargetY, dt, SpiderOffsetGeometry.SMOOTH_RATE)
-        val lp = bubbleParams ?: return
-        val touchX = lp.x + lp.width / 2f
-        val touchY = lp.y + lp.height / 2f
+        if (lp == null) return
+        // 최종 손가락 좌표(움직임이 있었으면 갱신)
+        val tx = lp.x + lp.width / 2f
+        val ty = lp.y + lp.height / 2f
         val (fw, fh) = frameSize()
         val clamped = SpiderOffsetGeometry.clampToScreen(
-            touchX, touchY, spiderOffsetX, spiderOffsetY,
+            tx, ty, spiderOffsetX, spiderOffsetY,
             fw.toFloat(), fh.toFloat(), dp(SPIDER_SCREEN_MARGIN_DP).toFloat()
         )
         spiderOffsetX = clamped[0]
         spiderOffsetY = clamped[1]
         // 먹잇감 포획 판정 — 거미 시각 중심(손가락 + 오프셋)과 먹잇감 중심 거리 ≤ R×1.15
         if (preyGame.spawned) {
-            val visX = touchX + spiderOffsetX
-            val visY = touchY + spiderOffsetY
+            val visX = tx + spiderOffsetX
+            val visY = ty + spiderOffsetY
             val hitRadius = SpiderPreySpec.hitRadiusPx(lp.width / 2f)
             val gained = preyGame.capture(visX, visY, hitRadius)
             if (gained > 0) {
@@ -1245,7 +1368,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun ensureFrameLoop() {
         if (frameScheduled || stopping) return
-        if (!flightActive && squash.isSettled && !spiderAnimating && !roamEnabled) return
+        if (!flightActive && squash.isSettled && !spiderAnimating && !roamEnabled && !tailRecoilActive) return
         frameScheduled = true
         lastFrameAt = SystemClock.uptimeMillis()
         main.postDelayed(frameRunnable, FRAME_MS)
@@ -1264,11 +1387,19 @@ class FloatingBubbleService : Service(), RecognitionListener {
         lastFrameAt = now
         squash.step(dt)
         if (flightActive) stepWallSnap(dt)
+        // v1.5.3: 벽 쪽 잔여 꼭지 스프링/감쇠 복원 — 0.22초에 걸쳐 벽 속으로 빨려 들어간다
+        if (tailRecoilActive) {
+            tailRecoilElapsed += dt
+            if (MetaballGeometry.recoilProgress(tailRecoilElapsed, MetaballGeometry.TAIL_RECOIL_SEC) >= 1f) {
+                tailRecoilActive = false
+            }
+            syncTailRecoil()
+        }
         // v1.5.0: 혼자 산책 모드 — 거미를 움직이고, 대기 상태면 다시 시작한다
         stepRoam(dt)
         stepSpider(dt)
         metaballView?.setSquash(squash.scaleX, squash.scaleY)
-        if ((flightActive || !squash.isSettled || spiderAnimating || roamEnabled) && !frameScheduled) {
+        if ((flightActive || !squash.isSettled || spiderAnimating || roamEnabled || tailRecoilActive) && !frameScheduled) {
             frameScheduled = true
             main.postDelayed(frameRunnable, FRAME_MS)
         }
@@ -1280,14 +1411,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
     }
 
     /**
-     * v1.5.0: 손을 뗀 버블 — 던진 속도 벡터 방향으로 4방향 가장자리(ray-to-edge 교차)까지 **직선 ease-out cubic** 비행.
-     * 가볍게 놓으면(180dp/s 미만) 현재 위치에서 가장 가까운 가장자리로 부드럽게 스냅한다.
+     * v1.5.0 → v1.5.3: 손을 뗀 버블 — 던진 속도 벡터 방향으로 4방향 가장자리(ray-to-edge 교차)까지 **직선 ease-out cubic** 비행.
+     * v1.5.3: 안 던졌으면(300dp/s 미만 또는 0.11초+ 멈칫 정지) 가장 가까운 벽이 아니라 **드래그 시작 때 도킹돼 있던 원래 자리**로
+     * 쫀득하게 돌아가 합진다([DockEdgeGeometry.predictRelease]).
      */
     private fun startWallSnap(lp: WindowManager.LayoutParams, vx: Float, vy: Float) {
         val cx = lp.x + lp.width / 2f
         val cy = lp.y + lp.height / 2f
         val bounds = dockBounds(lp.width / 2f)
-        val landing = DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)
+        val landing = DockEdgeGeometry.predictRelease(
+            bounds, cx, cy, vx, vy, originEdge, originCenterX, originCenterY
+        )
         val startWX = lp.x.toFloat()
         val startWY = lp.y.toFloat()
         dockEdge = landing.edge
@@ -1307,7 +1441,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         flightTargetCy = landing.centerY
         flightElapsed = 0f
         flightDuration = DockEdgeGeometry.flightDuration(distance, flingSpeed)
-        flightImpactSpeed = if (landing.flung) (flingSpeed * 0.8f).coerceAtLeast(900f) else flingSpeed * 0.5f
+        // v1.5.3: 던졌으면 속도 비례, 안 던졌으면 원래 자리로 돌아가는 찰싹 합체 진동(최소 320)
+        flightImpactSpeed = if (landing.flung) (flingSpeed * 0.8f).coerceAtLeast(900f) else maxOf(flingSpeed * 0.5f, 320f)
         flightLanded = false
         flightActive = flightDuration > 0f
         val spiderFlying = spiderEnabled && spiderMorph > 0.001f

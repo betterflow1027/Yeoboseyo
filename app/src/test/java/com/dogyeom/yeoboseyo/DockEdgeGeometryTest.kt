@@ -188,18 +188,19 @@ class DockEdgeGeometryTest {
     }
 
     @Test
-    fun `fling threshold is lowered to 180 dp per second so light swipes keep their direction`() {
-        assertEquals(180f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
-        // 180dp/s = 540px/s (밀도 3) 이상 → ray 착지
-        val flung = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -190f * density)
+    fun `fling threshold is set to 300 dp per second so only real flicks fly`() {
+        // v1.5.3: 180 → 300dp/s — 안 던질려는데도 던져지는 현상 제거
+        assertEquals(300f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
+        // 300dp/s = 900px/s (밀도 3) 이상 → ray 착지
+        val flung = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -320f * density)
         assertEquals(DockEdge.TOP, flung.edge)
         assertTrue(flung.flung)
-        // 일상적인 가벼운 스와이프(250dp/s = 750px/s)도 이제 던진 방향으로 간다 — 예전 420dp/s 컷이면 nearest(RIGHT) 로 샜다
-        val light = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 250f * density, -250f * density)
+        // 45° 오른쪽 위로 확 던지면(310dp/s) 던진 방향의 오른쪽 벽이 먼저
+        val light = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 310f * density, -310f * density)
         assertTrue(light.flung)
         assertEquals(DockEdge.RIGHT, light.edge) // 45° 오른쪽 위 → 오른쪽 벽이 먼저
-        // 그 아래(170dp/s)는 가까운 가장자리 스냅 — 중앙에서는 기존처럼 오른쪽
-        val weak = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -170f * density)
+        // 그 아래(280dp/s)는 던지지 않는다 — 가까운 가장자리 스냅
+        val weak = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -280f * density)
         assertFalse(weak.flung)
         assertEquals(DockEdge.RIGHT, weak.edge)
     }
@@ -287,12 +288,13 @@ class DockEdgeGeometryTest {
     }
 
     @Test
-    fun `flight duration is shortened to 0 point 10 through 0 point 24 seconds`() {
-        assertEquals(0.10f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
-        assertEquals(0.24f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
+    fun `flight duration is 0 point 13 through 0 point 30 seconds`() {
+        // v1.5.3: 0.10~0.24 → 0.13~0.30초 — 궤적과 실크가 눈에 들어오는 리듬
+        assertEquals(0.13f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
+        assertEquals(0.30f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
         assertEquals(0.2f, DockEdgeGeometry.flightDuration(600f, 3000f), 1e-4f)
-        assertEquals(0.10f, DockEdgeGeometry.flightDuration(100f, 10000f), 1e-4f)
-        assertEquals(0.24f, DockEdgeGeometry.flightDuration(2000f, 100f), 1e-4f)
+        assertEquals(0.13f, DockEdgeGeometry.flightDuration(100f, 10000f), 1e-4f)
+        assertEquals(0.30f, DockEdgeGeometry.flightDuration(2000f, 100f), 1e-4f)
         assertEquals(0f, DockEdgeGeometry.flightDuration(0f, 1000f), 1e-6f)
     }
 

@@ -2,7 +2,9 @@ package com.dogyeom.yeoboseyo.core
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 
 /**
@@ -51,6 +53,24 @@ object SpiderGaitSpec {
     const val FOOTPRINT_MAX = 3
     const val FOOTPRINT_RADIUS_DP = 1.7f
     const val FOOTPRINT_ALPHA = 0.34f
+
+    // ── v1.5.3: 다리 8개 진짜 교차 보행(메시 워프) ─────────────────
+    /** 한쪽 다리 개수(앞→뒤 4쌍 = 8다리). */
+    const val LEG_COUNT_PER_SIDE = 4
+    /** 한 다리 앞뒤 스윙 진폭(비트맵 한 변 대비 비율) — ±4.5%. */
+    const val LEG_SWING_FRAC = 0.045f
+    /** 다리 바깥쪽 들어올림 진폭(비트맵 한 변 대비 비율). */
+    const val LEG_LIFT_FRAC = 0.028f
+    /** 정지(에너지 0)일 때도 남는 미세 떨림 배수. */
+    const val LEG_IDLE_FRACTION = 0.15f
+    /** 메시 격자: 6×6 정점(가로 5칸 × 세로 5칸) — 가운데 몸통(열 2·3)은 고정. */
+    const val MESH_COLS = 6
+    const val MESH_ROWS = 6
+    /** 메시 정점의 비트맵 내 위치(0~1) — 가로 6열 · 세로 6행(안쪽 4행이 다리 4쌍). */
+    val MESH_COL_FRAC = floatArrayOf(0f, 0.15f, 0.30f, 0.70f, 0.85f, 1f)
+    val MESH_ROW_FRAC = floatArrayOf(0f, 0.20f, 0.40f, 0.60f, 0.80f, 1f)
+    /** 메시 열별 스윙 전달 비율 — 다리 끝(바깥 열) 1.0 · 안쪽 열 0.20 · 몸통(열 2·3) 0. */
+    val MESH_COL_AMP = floatArrayOf(1f, 0.75f, 0.20f, 0.20f, 0.75f, 1f)
 }
 
 /** 이동 중 뒤에 남는 작은 실크·발자국 점 하나(px). */
@@ -141,6 +161,59 @@ object SpiderGait {
             bobDp = bobDp(phase, e),
             breathScale = breathScale(timeSec, e)
         )
+    }
+
+    // ── v1.5.3: 다리 8개 교차 보행 ──────────────────────────────
+
+    /** 보행 에너지 → 다리 스윙 배율(0.15~1.0) — 멈춰도 0.15배 미세 떨림이 살아 있다. */
+    fun legAmpScale(energy: Float): Float =
+        SpiderGaitSpec.LEG_IDLE_FRACTION + (1f - SpiderGaitSpec.LEG_IDLE_FRACTION) * energy.coerceIn(0f, 1f)
+
+    /**
+     * v1.5.3: 다리 [legIndex](0=앞 ~ 3=뒤)의 위상 오프셋(rad) — 교차 4족 보행.
+     * 왼쪽 L1·L3 / 오른쪽 R2·R4 가 0(한 조), 왼쪽 L2·L4 / 오른쪽 R1·R3 가 π(반대 조) — 180° 위상차.
+     */
+    fun legPhaseOffset(legIndex: Int, side: Int): Float {
+        val idx = legIndex.coerceIn(0, SpiderGaitSpec.LEG_COUNT_PER_SIDE - 1)
+        val s = if (side >= 0) 1 else 0
+        return if ((idx + s) % 2 == 0) 0f else PI.toFloat()
+    }
+
+    /** v1.5.3: 다리 [legIndex] 의 앞뒤 스윙(비트맵 한 변 대비 비율, +y = 전진 — 눈이 +Y 를 본다). */
+    fun legOffsetY(legIndex: Int, side: Int, phase: Float, energy: Float): Float =
+        SpiderGaitSpec.LEG_SWING_FRAC * sin(phase + legPhaseOffset(legIndex, side)) * legAmpScale(energy)
+
+    /** v1.5.3: 다리 바깥쪽 들어올림(비트맵 한 변 대비 비율, 0~LEG_LIFT_FRAC) — 앞으로 스윙할 때 살짝 든다. */
+    fun legLiftX(legIndex: Int, side: Int, phase: Float, energy: Float): Float =
+        SpiderGaitSpec.LEG_LIFT_FRAC * max(0f, cos(phase + legPhaseOffset(legIndex, side))) * legAmpScale(energy)
+
+    /**
+     * v1.5.3: 타란툴라 PNG 한 장을 6×6 메시로 휘어 **다리 8개가 실제로 사박사박 걷게** 만든다.
+     *  - 몸통(가운데 열 2·3)과 맨 위·아래 행은 고정 → 몸통은 멀쩡, 다리만 앞뒤로 뻗었다 접힌다.
+     *  - 왼쪽 바깥 열(0·1)과 오른쪽 바깥 열(4·5)의 안쪽 4행(r=1..4)이 각각 다리 0..3 을 맡는다.
+     *  - [verts] 는 (MESH_COLS × MESH_ROWS × 2) 길이의 캔버스 좌표 배열(재사용).
+     */
+    fun buildLegMesh(verts: FloatArray, left: Float, top: Float, size: Float, phase: Float, energy: Float) {
+        val cols = SpiderGaitSpec.MESH_COLS
+        val rows = SpiderGaitSpec.MESH_ROWS
+        for (r in 0 until rows) {
+            val yFrac = SpiderGaitSpec.MESH_ROW_FRAC[r]
+            val legIndex = r - 1
+            for (c in 0 until cols) {
+                val xFrac = SpiderGaitSpec.MESH_COL_FRAC[c]
+                val idx = (r * cols + c) * 2
+                var x = left + xFrac * size
+                var y = top + yFrac * size
+                if (legIndex in 0 until SpiderGaitSpec.LEG_COUNT_PER_SIDE && (c <= 1 || c >= 4)) {
+                    val side = if (c <= 1) -1 else 1
+                    val amp = SpiderGaitSpec.MESH_COL_AMP[c]
+                    y += legOffsetY(legIndex, side, phase, energy) * amp * size
+                    x += side * legLiftX(legIndex, side, phase, energy) * amp * size
+                }
+                verts[idx] = x
+                verts[idx + 1] = y
+            }
+        }
     }
 }
 

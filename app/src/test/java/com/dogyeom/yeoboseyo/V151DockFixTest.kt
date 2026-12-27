@@ -260,31 +260,32 @@ class V151DockFixTest {
 
     @Test
     fun `hand feel tuning constants are applied`() {
-        assertEquals(180f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
-        assertEquals(0.10f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
-        assertEquals(0.24f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
-        assertEquals(1.6f, MetaballGeometry.BRIDGE_SNAP_FACTOR, 1e-6f)
-        assertEquals(38f, SpiderOffsetGeometry.SMOOTH_RATE, 1e-6f)
-        assertEquals(24f, SpiderOffsetGeometry.DIR_SMOOTH_RATE, 1e-6f)
-        assertEquals(24f, SpiderWebGeometry.ROTATION_RATE, 1e-6f)
-        assertEquals(1.6f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
-        // 한 프레임(16ms)에 손가락 오프셋이 절반 가까이 따라붙는다 — 예전 20/s 는 27%
+        // v1.5.3 황금 밸런스: 임계 300dp/s · 비행 0.13~0.30초 · 2.0R · low-pass 28/17/18/22 · DRAG_SPAN 2.0
+        assertEquals(300f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
+        assertEquals(0.13f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
+        assertEquals(0.30f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
+        assertEquals(2.0f, MetaballGeometry.BRIDGE_SNAP_FACTOR, 1e-6f)
+        assertEquals(28f, SpiderOffsetGeometry.SMOOTH_RATE, 1e-6f)
+        assertEquals(17f, SpiderOffsetGeometry.DIR_SMOOTH_RATE, 1e-6f)
+        assertEquals(18f, SpiderWebGeometry.ROTATION_RATE, 1e-6f)
+        assertEquals(2.0f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
+        // 한 프레임(16ms)에 손가락 오프셋이 3분의 1 넘게 따라붙는다(28/s → 36%) — 부드럽되 늦지 않는다
         val one = SpiderOffsetGeometry.smooth(0f, 100f, 0.016f, SpiderOffsetGeometry.SMOOTH_RATE)
-        assertTrue("오프셋 1프레임 추종률 ${one / 100f}", one > 45f)
+        assertTrue("오프셋 1프레임 추종률 ${one / 100f}", one > 30f)
         // 한 프레임에 다 따라가지도 않는다(부드러움 유지)
         assertTrue(one < 100f)
-        // 회전도 한 프레임에 1/3 넘게 따라간다
+        // 회전도 한 프레임에 1/4 넘게 따라간다(18/s → 25%)
         val rot = SpiderWebGeometry.smoothRotationDeg(0f, 90f, 0.016f)
-        assertTrue("회전 1프레임 ${rot}", rot > 28f && rot < 90f)
+        assertTrue("회전 1프레임 ${rot}", rot > 18f && rot < 90f)
         // flightDuration 범위
-        assertEquals(0.24f, DockEdgeGeometry.flightDuration(3000f, 100f), 1e-4f)
-        assertEquals(0.10f, DockEdgeGeometry.flightDuration(50f, 9000f), 1e-4f)
-        assertTrue(DockEdgeGeometry.flightDuration(600f, 4000f) in 0.10f..0.24f)
+        assertEquals(0.30f, DockEdgeGeometry.flightDuration(3000f, 100f), 1e-4f)
+        assertEquals(0.13f, DockEdgeGeometry.flightDuration(50f, 9000f), 1e-4f)
+        assertTrue(DockEdgeGeometry.flightDuration(600f, 4000f) in 0.13f..0.30f)
     }
 
     @Test
     fun `release velocity tracker rescues a throw from a brief hesitation before lifting`() {
-        val thresholdPx = 180f * 3f // 540px/s @ 밀도 3
+        val thresholdPx = 300f * 3f // 900px/s @ 밀도 3
         val t = ReleaseVelocityTracker()
         // 1) 오른쪽 위로 빠르게 끌다가(1875px/s, 16ms 간격) 마지막 48ms 멈칫하고 손을 뗀다
         t.reset(100f, 1000f, 0L)
@@ -331,10 +332,10 @@ class V151DockFixTest {
     // ── ③ 소스 계약 ────────────────────────────────────────────────
 
     @Test
-    fun `version is 1 point 5 point 1 with version code 10`() {
+    fun `version is 1 point 5 point 3 with version code 11`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 10"))
-        assertTrue(g.contains("versionName = \"1.5.1\""))
+        assertTrue(g.contains("versionCode = 11"))
+        assertTrue(g.contains("versionName = \"1.5.3\""))
     }
 
     @Test
@@ -388,21 +389,27 @@ class V151DockFixTest {
     }
 
     @Test
-    fun `core geometry source keeps the v1 point 5 point 1 constants`() {
+    fun `core geometry source keeps the v1 point 5 point 3 constants`() {
         val e = codeOnly(edgeGeo)
-        assertTrue(e.contains("const val FLING_THRESHOLD_DP_S = 180f"))
-        assertTrue(e.contains("const val MIN_FLIGHT_SECONDS = 0.10f"))
-        assertTrue(e.contains("const val MAX_FLIGHT_SECONDS = 0.24f"))
+        assertTrue(e.contains("const val FLING_THRESHOLD_DP_S = 300f"))
+        assertTrue(e.contains("const val MIN_FLIGHT_SECONDS = 0.13f"))
+        assertTrue(e.contains("const val MAX_FLIGHT_SECONDS = 0.30f"))
         assertTrue(e.contains("fun releaseVelocity("))
+        assertTrue(e.contains("fun predictRelease("))
         val m = codeOnly(metaball)
-        assertTrue(m.contains("const val BRIDGE_SNAP_FACTOR = 1.6f"))
+        assertTrue(m.contains("const val BRIDGE_SNAP_FACTOR = 2.0f"))
         assertTrue(m.contains("DockEdge.TOP -> centerY"))
         assertTrue(m.contains("DockEdge.BOTTOM -> screenH - centerY"))
         val sp = codeOnly(spider)
-        assertTrue(sp.contains("const val SMOOTH_RATE = 38f"))
-        assertTrue(sp.contains("const val DIR_SMOOTH_RATE = 24f"))
-        assertTrue(sp.contains("const val ROTATION_RATE = 24f"))
-        assertTrue(sp.contains("const val DRAG_SPAN_FACTOR = 1.6f"))
+        assertTrue(sp.contains("const val SMOOTH_RATE = 28f"))
+        assertTrue(sp.contains("const val DIR_SMOOTH_RATE = 17f"))
+        assertTrue(sp.contains("const val ROTATION_RATE = 18f"))
+        assertTrue(sp.contains("const val RETURN_RATE = 22f"))
+        assertTrue(sp.contains("const val DRAG_SPAN_FACTOR = 2.0f"))
+        val rv = codeOnly(source("src/main/java/com/dogyeom/yeoboseyo/core/ReleaseVelocity.kt"))
+        assertTrue(rv.contains("const val RECENT_WINDOW_MS = 70L"))
+        assertTrue(rv.contains("const val PEAK_WINDOW_MS = 80L"))
+        assertTrue(rv.contains("const val STILL_PAUSE_MS = 110L"))
     }
 
     @Suppress("unused")

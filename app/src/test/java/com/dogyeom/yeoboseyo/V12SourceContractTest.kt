@@ -164,8 +164,8 @@ class V12SourceContractTest {
         assertTrue(drag.contains("squash.snapBack()"))
         assertTrue(drag.contains("MetaballGeometry.stretchProgress("))
         val snap = code.substring(code.indexOf("private fun startWallSnap("), code.indexOf("private fun finishWallSnap("))
-        // v1.5.0: 던진 속도 벡터 방향 ray-to-edge 4방향 착지 — 직선 ease-out cubic 비행
-        assertTrue(snap.contains("DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)"))
+        // v1.5.0 → v1.5.3: 던진 속도 벡터 방향 ray-to-edge 4방향 착지 — 안 던지면 원래 자리 복귀
+        assertTrue(snap.contains("DockEdgeGeometry.predictRelease("))
         assertTrue(snap.contains("squash.impact(flightImpactSpeed)"))
         assertTrue(snap.contains("vibrateLand()")) // v1.5.1: 착지 전용 가볍고 똑똑한 1틱
     }

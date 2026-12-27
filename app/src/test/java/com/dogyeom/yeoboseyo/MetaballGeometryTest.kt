@@ -92,16 +92,16 @@ class MetaballGeometryTest {
     }
 
     @Test
-    fun `bridge snaps off just past 1 point 6 times the bubble radius`() {
-        // v1.5.1: 2.4R → 1.6R — 도킹 물방울에서 끌어떼는 구간을 짧고 똑 부러지게
+    fun `bridge snaps off just past 2 times the bubble radius`() {
+        // v1.5.3: 1.6R → 2.0R — 참조 영상의 검은 △ 감성처럼 가늘고 매끈한 장력 브릿지가 길게 쭉—! 늘어나다 톡 끊어진다
         val threshold = MetaballGeometry.snapThresholdGap(radius)
-        assertEquals(radius * 1.6f, threshold, 0.001f)
-        assertEquals(MetaballGeometry.BRIDGE_SNAP_FACTOR, 1.6f, 0.0001f)
+        assertEquals(radius * 2.0f, threshold, 0.001f)
+        assertEquals(MetaballGeometry.BRIDGE_SNAP_FACTOR, 2.0f, 0.0001f)
         assertFalse(MetaballGeometry.shouldSnapOff(threshold - 0.01f, radius))
         assertFalse(MetaballGeometry.shouldSnapOff(threshold, radius))
         assertTrue(MetaballGeometry.shouldSnapOff(threshold + 0.01f, radius))
-        // 기본 버블(반지름 44px): 끊김 간격 = 70.4px (약 27dp)
-        assertEquals(70.4f, threshold, 0.01f)
+        // 기본 버블(반지름 44px): 끊김 간격 = 88px (약 33dp)
+        assertEquals(88f, threshold, 0.01f)
     }
 
     @Test

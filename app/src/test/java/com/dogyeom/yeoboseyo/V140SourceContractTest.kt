@@ -40,11 +40,11 @@ class V140SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is bumped to 1 point 5 point 1 with version code 10`() {
-        // v1.5.1: 버전 고정 단언은 여기서 갱신한다(10/1.5.1)
+    fun `version is bumped to 1 point 5 point 3 with version code 11`() {
+        // v1.5.3: 버전 고정 단언은 여기서 갱신한다(11/1.5.3)
         val g = gradle
-        assertTrue(g.contains("versionCode = 10"))
-        assertTrue(g.contains("versionName = \"1.5.1\""))
+        assertTrue(g.contains("versionCode = 11"))
+        assertTrue(g.contains("versionName = \"1.5.3\""))
     }
 
     // ── 1) 풀 🕸 웹: 선명한 0.96 알파 · 360° 12가닥 · 8겹 · 화면 끝까지 ──
@@ -88,14 +88,15 @@ class V140SourceContractTest {
     // ── 2) 손가락 밖 오프셋 ─────────────────────────────────
 
     @Test
-    fun `spider offset geometry stays 42 to 48dp upward and is smoothed and clamped`() {
+    fun `spider offset geometry stays 66 to 70dp upward and is smoothed and clamped`() {
         val code = codeOnly(spider)
         val offset = code.substring(code.indexOf("object SpiderOffsetGeometry"), code.length)
-        assertTrue(offset.contains("const val BASE_OFFSET_DP = -44f"))
+        // v1.5.3: 44 → 68dp (66~70) — 엄지에 가리지 않고 또릿하게
+        assertTrue(offset.contains("const val BASE_OFFSET_DP = -68f"))
         assertTrue(offset.contains("const val DIR_X_DP = 16f"))
         assertTrue(offset.contains("const val DIR_Y_DP = 10f"))
-        assertTrue(offset.contains("const val MIN_MAGNITUDE_DP = 42f"))
-        assertTrue(offset.contains("const val MAX_MAGNITUDE_DP = 48f"))
+        assertTrue(offset.contains("const val MIN_MAGNITUDE_DP = 66f"))
+        assertTrue(offset.contains("const val MAX_MAGNITUDE_DP = 70f"))
         assertTrue(offset.contains("fun targetOffsetDp("))
         assertTrue(offset.contains("fun smooth("))
         assertTrue(offset.contains("fun clampToScreen("))

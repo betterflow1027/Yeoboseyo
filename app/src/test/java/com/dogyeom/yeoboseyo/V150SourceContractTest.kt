@@ -307,10 +307,10 @@ class V150SourceContractTest {
         assertFalse("안드로이드 의존 없는 순수 기하", code.contains("android."))
         assertTrue(code.contains("enum class DockEdge {"))
         assertTrue(code.contains("LEFT, RIGHT, TOP, BOTTOM"))
-        // v1.5.1 손맛 튜닝: 420 → 180 dp/s · 비행 0.10~0.24초
-        assertTrue(code.contains("const val FLING_THRESHOLD_DP_S = 180f"))
-        assertTrue(code.contains("const val MIN_FLIGHT_SECONDS = 0.10f"))
-        assertTrue(code.contains("const val MAX_FLIGHT_SECONDS = 0.24f"))
+        // v1.5.3 황금 밸런스: 180 → 300 dp/s · 비행 0.13~0.30초
+        assertTrue(code.contains("const val FLING_THRESHOLD_DP_S = 300f"))
+        assertTrue(code.contains("const val MIN_FLIGHT_SECONDS = 0.13f"))
+        assertTrue(code.contains("const val MAX_FLIGHT_SECONDS = 0.30f"))
         assertTrue(code.contains("fun releaseVelocity("))
         assertTrue(code.contains("fun nearestEdge("))
         assertTrue(code.contains("fun rayHit("))
@@ -338,7 +338,7 @@ class V150SourceContractTest {
         assertTrue(s.contains("private fun dockBounds(radiusPx: Float): DockBounds"))
         assertTrue(s.contains("sideTopMarginPx = dp(TOP_MARGIN_DP).toFloat()"))
         assertTrue(s.contains("sideBottomMarginPx = dp(BOTTOM_RESERVED_DP).toFloat()"))
-        assertTrue(s.contains("DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)"))
+        assertTrue(s.contains("DockEdgeGeometry.predictRelease("))
         assertTrue(s.contains("DockEdgeGeometry.predictLanding("))
         assertTrue(s.contains("DockEdgeGeometry.flightProgress(flightElapsed, flightDuration)"))
         assertTrue(s.contains("DockEdgeGeometry.flightX(flightStartX, flightTargetX, progress)"))

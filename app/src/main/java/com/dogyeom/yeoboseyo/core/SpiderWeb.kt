@@ -26,8 +26,8 @@ import kotlin.math.sin
  */
 object SpiderWebGeometry {
 
-    /** 변신 진행도 기준 거리 = 버블 반지름 × 이 값 (dragDist / (R · 1.6)) — v1.5.1: 2.2 → 1.6, 끌면 더 빨리 거미로 변신. */
-    const val DRAG_SPAN_FACTOR = 1.6f
+    /** 변신 진행도 기준 거리 = 버블 반지름 × 이 값 (dragDist / (R · 2.0)) — v1.5.3: 1.6 → 2.0, 장력 브릿지와 같이 쭈욱 늘어나다 끊어지는 쫀득함. */
+    const val DRAG_SPAN_FACTOR = 2.0f
 
     /** 거미 웹 최대 알파 (v1.5.0: 0.85 → 0.96 — "거미줄 조금만 더 짙게"). */
     const val WEB_MAX_ALPHA = 0.96f
@@ -53,8 +53,21 @@ object SpiderWebGeometry {
     /** 착지 순간 거미 → 물방울+펄스로 모핑 복귀하는 시간(초). */
     const val MORPH_BACK_SECONDS = 0.16f
 
-    /** 회전 low-pass 계수(1/s) — v1.5.1: 14 → 24, 손가락 방향을 민첩하게 따라붙는다. */
-    const val ROTATION_RATE = 24f
+    /** 회전 low-pass 계수(1/s) — v1.5.3: 24 → 18, 한 박자 여유 있게 부드럽게 따라온다. */
+    const val ROTATION_RATE = 18f
+
+    /** v1.5.3: 뽑혀 나오는 동안의 타란툴라 스케일(0.55 → 0.92)과 시작 알파(0.2 → 1.0). */
+    const val SPIDER_START_SCALE = 0.55f
+    const val SPIDER_PULL_SCALE = 0.92f
+    const val SPIDER_START_ALPHA = 0.2f
+    /** 뽑힘 알파가 0.2 → 1.0 으로 차오르는 최소 진행도 기울기. */
+    const val PULL_ALPHA_RAMP = 0.25f
+    /** v1.5.3: `톡!` 끊긴 직후 탄성 팝인 — scale 0.88 → 1.12 → 1.0, 0.18초. */
+    const val SPIDER_POP_START = 0.88f
+    const val SPIDER_POP_PEAK = 1.12f
+    const val SPIDER_POP_SECONDS = 0.18f
+    /** 팝인 오버슈트(1.12)까지 가는 비율(0.42) — 그 뒤 나머지 시간에 1.0 으로 안진다. */
+    const val SPIDER_POP_UP_FRACTION = 0.42f
 
     /** 장력으로 휘는 제어점 최대 이동(반지름 대비). */
     const val TENSION_MAX_FACTOR = 0.16f
@@ -107,6 +120,46 @@ object SpiderWebGeometry {
     /** 실크 라인은 드래그 중에는 없다 — 손을 떼고 벽으로 날아가는 동안(착지 전)에만 보인다. */
     fun silkVisible(dragging: Boolean, inFlight: Boolean, landed: Boolean): Boolean =
         inFlight && !landed && !dragging
+
+    // ── v1.5.3: 물방울에서 타란툴라가 뽑혀 나오기 ─────────────────
+
+    /** 당기는 동안의 스케일 0.55 → 0.92 — 물방울 중심에서 매끈하게 드러난다. */
+    fun pullOutScale(morph: Float): Float {
+        val c = morph.coerceIn(0f, 1f)
+        return SPIDER_START_SCALE + (SPIDER_PULL_SCALE - SPIDER_START_SCALE) * c
+    }
+
+    /** 당기는 동안의 알파 0.2 → 1.0(맨 처음 0.25 구간은 0 에서 부드럽게 차오른다 — 착지 모핑 복귀도 0 으로 수렴). */
+    fun pullOutAlpha(morph: Float): Float {
+        val c = morph.coerceIn(0f, 1f)
+        val ramp = (c / PULL_ALPHA_RAMP).coerceIn(0f, 1f)
+        val ss = ramp * ramp * (3f - 2f * ramp)
+        return (SPIDER_START_ALPHA + (1f - SPIDER_START_ALPHA) * c) * ss
+    }
+
+    /** 착지·비행 모핑 복귀 스케일 0.55 → 1.0 (기존 v1.3.0 곡선). */
+    fun landingScale(morph: Float): Float {
+        val c = morph.coerceIn(0f, 1f)
+        return SPIDER_START_SCALE + (1f - SPIDER_START_SCALE) * c
+    }
+
+    /**
+     * v1.5.3: `톡!` 끊긴 직후 탄성 팝인 — 0(0.88) → 0.42(1.12 오버슈트) → 1(1.0), 0.18초.
+     * 앞 구간은 ease-out cubic 으로 확 튀어나오고, 뒤 구간은 smoothstep 으로 안진다.
+     */
+    fun popInScale(progress: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        return if (p < SPIDER_POP_UP_FRACTION) {
+            val t = p / SPIDER_POP_UP_FRACTION
+            val inv = 1f - t
+            val e = 1f - inv * inv * inv
+            SPIDER_POP_START + (SPIDER_POP_PEAK - SPIDER_POP_START) * e
+        } else {
+            val t = (p - SPIDER_POP_UP_FRACTION) / (1f - SPIDER_POP_UP_FRACTION)
+            val s = t * t * (3f - 2f * t)
+            SPIDER_POP_PEAK + (1f - SPIDER_POP_PEAK) * s
+        }
+    }
 
     // ── 회전 ────────────────────────────────────────────────
 
@@ -258,25 +311,73 @@ object SpiderWebGeometry {
  */
 object SpiderOffsetGeometry {
 
-    /** 기본 오프셋 y(dp) — 손가락 위쪽. */
-    const val BASE_OFFSET_DP = -44f
+    /** 기본 오프셋 y(dp) — 손가락 위쪽. v1.5.3: 44 → 68, 엄지에 가리지 않고 또렷하게 보인다. */
+    const val BASE_OFFSET_DP = -68f
 
     /** 드래그 방향 성분 배율(dp). */
     const val DIR_X_DP = 16f
     const val DIR_Y_DP = 10f
 
-    /** 오프셋 크기 범위(dp). */
-    const val MIN_MAGNITUDE_DP = 42f
-    const val MAX_MAGNITUDE_DP = 48f
+    /** 오프셋 크기 범위(dp). v1.5.3: 42~48 → 66~70. */
+    const val MIN_MAGNITUDE_DP = 66f
+    const val MAX_MAGNITUDE_DP = 70f
 
-    /** 드래그 방향 단위 벡터 low-pass 계수(1/s). v1.5.1: 10 → 24 — 방향 전환을 빠르게 따라간다. */
-    const val DIR_SMOOTH_RATE = 24f
+    /** 드래그 방향 단위 벡터 low-pass 계수(1/s). v1.5.3: 24 → 17 — 부드럽게 방향을 따라간다. */
+    const val DIR_SMOOTH_RATE = 17f
 
-    /** 드래그 중 오프셋 low-pass 계수(1/s). v1.5.1: 20 → 38 — 손가락과 찰떡처럼 경쾌하게 따라붙는다. */
-    const val SMOOTH_RATE = 38f
+    /** 드래그 중 오프셋 low-pass 계수(1/s). v1.5.3: 38 → 28 — 한 박자 늦지 않으면서 부드럽게. */
+    const val SMOOTH_RATE = 28f
 
-    /** 손을 뗀 뒤 0 으로 돌아가는 low-pass 계수(1/s). v1.5.1: 16 → 28 — 착지 때 빨리 합쳐진다. */
-    const val RETURN_RATE = 28f
+    /** 손을 뗀 뒤 0 으로 돌아가는 low-pass 계수(1/s). v1.5.3: 28 → 22. */
+    const val RETURN_RATE = 22f
+
+    // ── v1.5.3: 손가락 정지 시 주변 맴돌기(Orbit) ─────────────────
+
+    /** 맴돌기 궤도 반지름(dp) — 손가락과의 간격 68dp. */
+    const val ORBIT_RADIUS_DP = 68f
+    /** 궤도 각속도(rad/s) — 천천히 아장아장. */
+    const val ORBIT_SPEED_RAD_S = 1.4f
+    /** 손가락이 거의 멈춰 있다고 보는 시간(초) — 이 이상 멈추면 궤도를 돈다. */
+    const val ORBIT_STILL_SEC = 0.25f
+    /** 정지 판정 이동량(dp) — 0.25초 동안 이 값 미만(평균 24dp/s)이면 거의 멈춘 것. */
+    const val ORBIT_STILL_MOVE_DP = 6f
+    /** 이만큼 거미가 뽑혀 나왔을 때만 궤도를 돈다(진행도 0.85 = 약 1.5R 당김). */
+    const val ORBIT_MIN_MORPH = 0.85f
+
+    /** 정지 판정 평균 속도 임계(dp/s) = 6dp / 0.25초 = 24dp/s. */
+    val ORBIT_STILL_SPEED_DP_S: Float get() = ORBIT_STILL_MOVE_DP / ORBIT_STILL_SEC
+
+    /** 궤도 위의 오프셋(dp) — [angleRad] 방향으로 반지름 68dp. */
+    fun orbitOffsetDp(angleRad: Float, radiusDp: Float = ORBIT_RADIUS_DP): FloatArray =
+        floatArrayOf(cos(angleRad) * radiusDp, sin(angleRad) * radiusDp)
+
+    /** 궤도 접선 속도(dp/s) — 거미 회전 목표(`atan2(vy, vx) − 90°`)에 그대로 넣는다. */
+    fun orbitVelocityDp(
+        angleRad: Float,
+        omegaRadS: Float = ORBIT_SPEED_RAD_S,
+        radiusDp: Float = ORBIT_RADIUS_DP
+    ): FloatArray = floatArrayOf(-sin(angleRad) * radiusDp * omegaRadS, cos(angleRad) * radiusDp * omegaRadS)
+
+    /** 프레임 한 번의 정지 시간 누적 — 속도가 [ORBIT_STILL_SPEED_DP_S] 미만이면 dt 만큼 쌓고, 움직이면 0 으로 되돌린다. */
+    fun orbitStillSec(current: Float, speedDpPerSec: Float, dtSec: Float): Float {
+        if (dtSec <= 0f || dtSec.isNaN()) return current
+        val dt = dtSec.coerceAtMost(0.05f)
+        return if (speedDpPerSec < ORBIT_STILL_SPEED_DP_S) (current + dt).coerceAtMost(60f) else 0f
+    }
+
+    /** 궤도 모드로 들어갈 조건 — 0.25초 이상 거의 멈춰 있고 거미가 뽑혀 나온 상태. */
+    fun orbitShouldEngage(stillSec: Float, morph: Float): Boolean =
+        stillSec >= ORBIT_STILL_SEC && morph >= ORBIT_MIN_MORPH
+
+    /** 궤도 각도 한 프레임 진행(rad). */
+    fun orbitAngleStep(
+        angleRad: Float,
+        dtSec: Float,
+        omegaRadS: Float = ORBIT_SPEED_RAD_S
+    ): Float {
+        if (dtSec <= 0f || dtSec.isNaN()) return angleRad
+        return angleRad + omegaRadS * dtSec.coerceAtMost(0.05f)
+    }
 
     /**
      * 정규화 전 드래그 방향 (dirX, dirY) → 목표 오프셋(dp) [ox, oy].

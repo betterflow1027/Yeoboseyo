@@ -125,8 +125,12 @@ class BubbleMetaballView(context: Context) : View(context) {
     private val pulsePath = Path()
     private val webPath = Path()
     private val silkPath = Path()
+    /** v1.5.3: 벽 쪽 잔여 꼭지(테일) 탄성 복원 경로. */
+    private val tailPath = Path()
     private val ringRect = RectF()
     private val spiderDst = RectF()
+    /** v1.5.3: 다리 8개 교차 보행 — 6×6 메시 정점 버퍼(재사용). */
+    private val spiderMeshVerts = FloatArray(SpiderGaitSpec.MESH_COLS * SpiderGaitSpec.MESH_ROWS * 2)
     private val preyWingRect = RectF()
     private val preyBodyRect = RectF()
     private val badgeRect = RectF()
@@ -176,6 +180,19 @@ class BubbleMetaballView(context: Context) : View(context) {
     /** 다이얼이 열려 있는 동안: 본체·필렛은 다이얼이 직접 그리므로 진행 링만 그린다. */
     var dialOnly: Boolean = false
 
+    // ── v1.5.3: 물방울에서 타란툴라가 뽑혀 나오기 + 벽 꼭지 탄성 + 다리 8개 교차 보행 ──
+    /** 뽑힘/팝인 절대 스케일 계수 — 당기는 중 0.55→0.92, 팝인 0.88→1.12→1.0. */
+    private var spiderScaleFactor: Float = 1f
+    /** 당기는 중에는 액체 본체(물방울+장력 브릿지)를 펄스 아이콘과 무관하게 유지한다. */
+    private var liquidHold: Boolean = false
+    /** 벽 쪽 잔여 꼭지 탄성 복원 상태. */
+    private var tailRecoilActive: Boolean = false
+    private var tailRecoilEdge: DockEdge = DockEdge.RIGHT
+    private var tailRecoilAlong: Float = 0f
+    private var tailRecoilProgress: Float = 1f
+    private var tailRecoilBaseHalfPx: Float = 0f
+    private var tailRecoilLengthPx: Float = 0f
+
     // ── v1.3.0 드래그 거미 웹 변신 상태 ─────────────────────
     var spiderEnabled: Boolean = true
         private set
@@ -192,6 +209,9 @@ class BubbleMetaballView(context: Context) : View(context) {
     private var gaitScaleY: Float = 1f
     private var gaitBobPx: Float = 0f
     private var gaitBreath: Float = 1f
+    /** v1.5.3: 다리 8개 교차 보행용 보행 위상(rad)·에너지(0~1). */
+    private var gaitPhase: Float = 0f
+    private var gaitEnergy: Float = 0f
     private var footprintList: List<Footprint> = emptyList()
     /** 거미 웹 최종 알파(0..WEB_MAX_ALPHA) — 진행도 × 페이드아웃. */
     private var webAlpha: Float = 0f
@@ -257,19 +277,33 @@ class BubbleMetaballView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** v1.5.0: 아장아장 걷기 포즈 — 스쿼시·스트레치·틸트·바운스·호흡 배율. */
-    fun setGait(scaleX: Float, scaleY: Float, tiltDeg: Float, bobPx: Float, breathScale: Float) {
+    /** v1.5.0: 아장아장 걷기 포즈 — 스쿼시·스트레치·틸트·바운스·호흡 배율 + v1.5.3: 다리 8개 보행용 위상·에너지. */
+    fun setGait(
+        scaleX: Float,
+        scaleY: Float,
+        tiltDeg: Float,
+        bobPx: Float,
+        breathScale: Float,
+        phase: Float = 0f,
+        energy: Float = 0f
+    ) {
         val sx = scaleX.coerceIn(0.85f, 1.15f)
         val sy = scaleY.coerceIn(0.85f, 1.15f)
         val tilt = tiltDeg.coerceIn(-SpiderGaitSpec.TILT_DEG, SpiderGaitSpec.TILT_DEG)
         val bob = bobPx.coerceIn(0f, 6f * resources.displayMetrics.density)
         val br = breathScale.coerceIn(0.95f, 1.05f)
-        if (gaitScaleX == sx && gaitScaleY == sy && gaitTiltDeg == tilt && gaitBobPx == bob && gaitBreath == br) return
+        val ph = phase.coerceIn(-100f, 100f)
+        val en = energy.coerceIn(0f, 1f)
+        if (gaitScaleX == sx && gaitScaleY == sy && gaitTiltDeg == tilt && gaitBobPx == bob &&
+            gaitBreath == br && gaitPhase == ph && gaitEnergy == en
+        ) return
         gaitScaleX = sx
         gaitScaleY = sy
         gaitTiltDeg = tilt
         gaitBobPx = bob
         gaitBreath = br
+        gaitPhase = ph
+        gaitEnergy = en
         invalidate()
     }
 
@@ -297,6 +331,47 @@ class BubbleMetaballView(context: Context) : View(context) {
     fun setDialOverlay(on: Boolean) {
         if (dialOnly == on) return
         dialOnly = on
+        invalidate()
+    }
+
+    /** v1.5.3: 타란툴라 스케일 계수(뽑힘 0.55→0.92 · 팝인 0.88→1.12→1.0). */
+    fun setSpiderScale(scale: Float) {
+        val s = scale.coerceIn(0.4f, 1.4f)
+        if (spiderScaleFactor == s) return
+        spiderScaleFactor = s
+        invalidate()
+    }
+
+    /** v1.5.3: 당기는 동안 액체 본체(벽에 붙은 물방울+장력 브릿지)를 유지할지 — 펄스 아이콘만 따로 페이드아웃. */
+    fun setLiquidHold(on: Boolean) {
+        if (liquidHold == on) return
+        liquidHold = on
+        invalidate()
+    }
+
+    /**
+     * v1.5.3: `톡!` 끊긴 뒤 벽 쪽에 뾰족하게 남은 잔여 꼭지의 탄성 복원 상태.
+     *  - [active] 복원 중 여부 · [edge] 끊긴 벽 · [along] 벽을 따라가는 중심 좌표(px, 좌·우는 y · 상·하는 x)
+     *  - [progress] 0(끊긴 직후) → 1(벽 속으로 사라짐) · [baseHalfPx]·[lengthPx] 끊김 순간 밑동 반높이·길이(px)
+     */
+    fun setTailRecoil(
+        active: Boolean,
+        edge: DockEdge,
+        along: Float,
+        progress: Float,
+        baseHalfPx: Float,
+        lengthPx: Float
+    ) {
+        val p = progress.coerceIn(0f, 1f)
+        if (tailRecoilActive == active && tailRecoilEdge == edge && tailRecoilAlong == along &&
+            tailRecoilProgress == p && tailRecoilBaseHalfPx == baseHalfPx && tailRecoilLengthPx == lengthPx
+        ) return
+        tailRecoilActive = active
+        tailRecoilEdge = edge
+        tailRecoilAlong = along
+        tailRecoilProgress = p
+        tailRecoilBaseHalfPx = baseHalfPx
+        tailRecoilLengthPx = lengthPx
         invalidate()
     }
 
@@ -389,6 +464,8 @@ class BubbleMetaballView(context: Context) : View(context) {
         if (!dialOnly) {
             // 거미 웹은 본체 뒤(먼저)에 그린다 — 평소(진행도 0)에는 아무것도 그리지 않는다
             if (spiderEnabled && webAlpha > 0.002f && webProgress > 0.001f) drawWeb(canvas, r, w)
+            // v1.5.3: 끊긴 뒤 벽 쪽 잔여 꼭지가 스프링처럼 벽 속으로 빨려 들어간다
+            if (tailRecoilActive && tailRecoilProgress < 1f) drawTailRecoil(canvas, w)
             // 먹잇감은 웹 위(거미 뒤)에 그린다
             if (spiderEnabled && preyList.isNotEmpty() && sessionFade > 0.002f) drawPrey(canvas)
             // v1.5.0: 이동 중 뒤에 남는 작은 실크·발자국 점은 거미 아래에 그린다
@@ -412,11 +489,15 @@ class BubbleMetaballView(context: Context) : View(context) {
         val blob: DockBlob? = if (attached && fillet >= MIN_FILLET) {
             MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet)
         } else null
+        // v1.5.3: 벽에 붙어 장력 브릿지/도킹 물방울을 그리는 동안(liquidHold)에는 액체 본체를 유지하고
+        //         (펄스 아이콘만 dropAlpha 로 페이드아웃), 자유 원은 거미 등장에 맞춰 dropAlpha 로 사라진다.
+        val dockedShape = blob != null && blob.filletRadiusPx >= MIN_FILLET_RADIUS && blob.attachAngleDeg >= MIN_ATTACH_DEG
+        val liquidAlpha = if (dockedShape && liquidHold) alpha else dropAlpha
 
-        if (dropAlpha > 0.01f) {
+        if (liquidAlpha > 0.01f) {
             fillPaint.color = accentColor
-            fillPaint.alpha = (Color.alpha(accentColor) * dropAlpha).roundToInt().coerceIn(0, 255)
-            if (blob == null || blob.filletRadiusPx < MIN_FILLET_RADIUS || blob.attachAngleDeg < MIN_ATTACH_DEG) {
+            fillPaint.alpha = (Color.alpha(accentColor) * liquidAlpha).roundToInt().coerceIn(0, 255)
+            if (blob == null || !dockedShape) {
                 // 자유 원(또는 필렛이 아직 자라지 않음) — 깔끔한 원형 본체, 테두리 없음
                 canvas.save()
                 // 변신하며 물방울이 살짝 오므라든다
@@ -465,8 +546,8 @@ class BubbleMetaballView(context: Context) : View(context) {
      */
     private fun drawDockedDrop(canvas: Canvas, r: Float, w: Float, h: Float, dropAlpha: Float, blob: DockBlob, dropScale: Float) {
         canvas.save()
-        // 변신하며 물방울이 살짝 오므라든다 (화면 기준 버블 중심)
-        if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
+        // v1.5.3: 당기는 동안 액체 본체+장력 브릿지는 벽에 붙은 채 유지한다 — 중심 축소(dropScale)는 자유 원에만.
+        //         (중심 축소를 벽 경로에 적용하면 벽 접점이 벽에서 떨어져 나간다)
         when (edge) {
             DockEdge.LEFT, DockEdge.RIGHT -> {
                 val dockWall = dockWallFor(edge)
@@ -474,7 +555,11 @@ class BubbleMetaballView(context: Context) : View(context) {
                 canvas.save()
                 // 착지 스쿼시는 벽 선을 축으로 — 벽에 붙은 기준선은 그대로 두고 몸만 눌린다(접선 연속 유지)
                 canvas.scale(bodyScaleX, bodyScaleY, wallX, centerY)
-                buildDockedPath(blobPath, r, blob, centerX, centerY, w, dockWall)
+                if (blob.stretch > MetaballGeometry.TENSION_MIN_STRETCH) {
+                    buildTensionBridgePath(blobPath, r, MetaballGeometry.tensionBridgeFromBlob(blob, r), centerX, centerY, w, dockWall)
+                } else {
+                    buildDockedPath(blobPath, r, blob, centerX, centerY, w, dockWall)
+                }
                 canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
                 drawIcon(canvas, r, w, dropAlpha, blob, 1f, centerX, centerY, dockWall)
@@ -488,7 +573,11 @@ class BubbleMetaballView(context: Context) : View(context) {
                 canvas.rotate(90f)
                 canvas.save()
                 canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
-                buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                if (blob.stretch > MetaballGeometry.TENSION_MIN_STRETCH) {
+                    buildTensionBridgePath(blobPath, r, MetaballGeometry.tensionBridgeFromBlob(blob, r), lcx, 0f, h, DockWall.LEFT)
+                } else {
+                    buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                }
                 canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
                 canvas.restore()
@@ -509,7 +598,11 @@ class BubbleMetaballView(context: Context) : View(context) {
                 canvas.rotate(-90f)
                 canvas.save()
                 canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
-                buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                if (blob.stretch > MetaballGeometry.TENSION_MIN_STRETCH) {
+                    buildTensionBridgePath(blobPath, r, MetaballGeometry.tensionBridgeFromBlob(blob, r), lcx, 0f, h, DockWall.LEFT)
+                } else {
+                    buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
+                }
                 canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
                 canvas.restore()
@@ -568,6 +661,129 @@ class BubbleMetaballView(context: Context) : View(context) {
             path.lineTo(wv, cyBot)
             path.lineTo(anchorX, cyBot)
             path.close()
+        }
+    }
+
+    /**
+     * v1.5.3: 검은 △ 감성 장력 브릿지 경로 — 벽 접점에서 가늘고 매끈한 **오목 베지어 허리**([MetaballGeometry.TensionBridge.waistHalfPx])를
+     * 거쳐 버블 원호에 접선으로 이어진다. 좌·우는 그대로, 상·하는 ±90° 회전한 로컬 왼쪽 벽 프레임에서 같은 곡선을 그린다.
+     *  - 위/아래 대칭: 벽 → (3차 베지어) → 허리 → (3차 베지어) → 버블 부착점 → 원호 → 아래 대칭 → 벽
+     *  - 모든 이음점 접선 연속: 벽 접점은 수직, 허리는 수평, 부착점은 버블 원 접선.
+     */
+    private fun buildTensionBridgePath(
+        path: Path,
+        r: Float,
+        tb: MetaballGeometry.TensionBridge,
+        cx: Float,
+        cy: Float,
+        wv: Float,
+        dockWall: DockWall
+    ) {
+        path.reset()
+        val w0 = tb.wallHalfPx
+        val wh = tb.waistHalfPx
+        val xw = tb.waistX
+        val tx = tb.attachX
+        val ty = tb.attachHalfY
+        val th = tb.attachAngleDeg
+        val rad = Math.toRadians(th.toDouble())
+        val sinT = sin(rad).toFloat()
+        val cosT = cos(rad).toFloat()
+        // 허리 → 부착점 제어점 (MetaballGeometry.tensionUpperControls 와 같은 수식)
+        val chordX = (tx - xw).coerceAtLeast(0f)
+        val chordY = (ty - wh).coerceAtLeast(0f)
+        val chord = hypot(chordX.toDouble(), chordY.toDouble()).toFloat()
+        val k = 0.30f * chordX
+        val b = minOf(
+            0.45f * chord,
+            0.95f * chordY / cosT.coerceAtLeast(0.05f),
+            0.95f * chordX / sinT.coerceAtLeast(0.05f)
+        )
+        val overhang = MetaballGeometry.OVERHANG_PX
+        val c1y = w0 - 0.55f * (w0 - wh)
+        val bubbleSweep = 360f - 2f * th
+
+        if (dockWall == DockWall.LEFT) {
+            path.moveTo(-overhang, cy - w0)
+            path.lineTo(0f, cy - w0)
+            // 벽 → 허리 (위)
+            path.cubicTo(0f, cy - c1y, 0.45f * xw, cy - wh, xw, cy - wh)
+            // 허리 → 버블 위 부착점
+            path.cubicTo(xw + k, cy - wh, tx - b * sinT, cy - ty + b * cosT, tx, cy - ty)
+            // 버블 원호: 위 부착점(180°+θ) → 아래 부착점(180°−θ)
+            path.arcTo(cx - r, cy - r, cx + r, cy + r, 180f + th, bubbleSweep, false)
+            // 아래 부착점 → 허리
+            path.cubicTo(tx - b * sinT, cy + ty - b * cosT, xw + k, cy + wh, xw, cy + wh)
+            // 허리 → 벽 (아래)
+            path.cubicTo(0.45f * xw, cy + wh, 0f, cy + c1y, 0f, cy + w0)
+            path.lineTo(-overhang, cy + w0)
+            path.close()
+        } else {
+            val anchorX = wv + overhang
+            path.moveTo(anchorX, cy - w0)
+            path.lineTo(wv, cy - w0)
+            path.cubicTo(wv, cy - c1y, wv - 0.45f * xw, cy - wh, wv - xw, cy - wh)
+            path.cubicTo(wv - (xw + k), cy - wh, wv - (tx - b * sinT), cy - ty + b * cosT, wv - tx, cy - ty)
+            // 버블 원호: 위 부착점(−θ) → 아래 부착점(θ) (반시계 = 왼쪽을 크게 돌아)
+            path.arcTo(cx - r, cy - r, cx + r, cy + r, -th, -bubbleSweep, false)
+            path.cubicTo(wv - (tx - b * sinT), cy + ty - b * cosT, wv - (xw + k), cy + wh, wv - xw, cy + wh)
+            path.cubicTo(wv - 0.45f * xw, cy + wh, wv, cy + c1y, wv, cy + w0)
+            path.lineTo(anchorX, cy + w0)
+            path.close()
+        }
+    }
+
+    /**
+     * v1.5.3: `톡!` 끊긴 뒤 벽 쪽에 뾰족하게 남은 잔여 꼭지(테일) — 스프링/감쇠 진동으로 벽 속으로 빨려 들어간다.
+     *  로컬 프레임(벽 = x 0, 안쪽 = +x, 중심선 = y 0)으로 뾰족한 물방울 꼬리를 그린 뒤 4방향 벽으로 회전·반전한다.
+     */
+    private fun drawTailRecoil(canvas: Canvas, w: Float) {
+        if (!tailRecoilActive || tailRecoilProgress >= 1f) return
+        val h = if (height > 0) height.toFloat() else w * 2f
+        val half = MetaballGeometry.tailRecoilHalfPx(tailRecoilBaseHalfPx, tailRecoilProgress)
+        val len = MetaballGeometry.tailRecoilLengthAt(tailRecoilLengthPx, tailRecoilProgress)
+        if (half <= 0.05f || len <= 0.05f) return
+        fillPaint.color = accentColor
+        fillPaint.alpha = (Color.alpha(accentColor) * bodyAlpha.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
+        val over = MetaballGeometry.OVERHANG_PX
+        tailPath.reset()
+        tailPath.moveTo(-over, -half)
+        tailPath.lineTo(0f, -half)
+        // 오목한 곡선으로 뾰족한 끝(len, 0)까지
+        tailPath.cubicTo(len * 0.30f, -half, len * 0.62f, -half * 0.30f, len, 0f)
+        tailPath.cubicTo(len * 0.62f, half * 0.30f, len * 0.30f, half, 0f, half)
+        tailPath.lineTo(-over, half)
+        tailPath.close()
+        when (tailRecoilEdge) {
+            DockEdge.LEFT -> {
+                canvas.save()
+                canvas.translate(0f, tailRecoilAlong)
+                canvas.drawPath(tailPath, fillPaint)
+                canvas.restore()
+            }
+            DockEdge.RIGHT -> {
+                canvas.save()
+                canvas.translate(w, tailRecoilAlong)
+                canvas.scale(-1f, 1f)
+                canvas.drawPath(tailPath, fillPaint)
+                canvas.restore()
+            }
+            DockEdge.TOP -> {
+                // rotate(+90°): 로컬 +x(깊이) → 화면 +y(아래), 로컬 +y → 화면 −x
+                canvas.save()
+                canvas.translate(tailRecoilAlong, 0f)
+                canvas.rotate(90f)
+                canvas.drawPath(tailPath, fillPaint)
+                canvas.restore()
+            }
+            DockEdge.BOTTOM -> {
+                // rotate(−90°): 로컬 +x(깊이) → 화면 −y(위), 로컬 +y → 화면 +x
+                canvas.save()
+                canvas.translate(tailRecoilAlong, h)
+                canvas.rotate(-90f)
+                canvas.drawPath(tailPath, fillPaint)
+                canvas.restore()
+            }
         }
     }
 
@@ -650,11 +866,13 @@ class BubbleMetaballView(context: Context) : View(context) {
     private fun drawSpider(canvas: Canvas, r: Float, morph: Float, alpha: Float) {
         val bmp = spiderBitmapFor(spiderSkin) ?: return
         val m = morph.coerceIn(0f, 1f)
-        val size = r * SpiderWebGeometry.SPIDER_SIZE_FACTOR * (SPIDER_START_SCALE + (1f - SPIDER_START_SCALE) * m)
+        // v1.5.3: 스케일은 서비스가 뽑힘(0.55→0.92)·팝인(0.88→1.12→1.0)을 계산해 넘긴다
+        val size = r * SpiderWebGeometry.SPIDER_SIZE_FACTOR * spiderScaleFactor
         val left = -SpiderWebGeometry.SPIDER_PIVOT_X * size
         val top = -SpiderWebGeometry.SPIDER_PIVOT_Y * size
         spiderDst.set(left, top, left + size, top + size)
-        spiderPaint.alpha = (255f * alpha * m).roundToInt().coerceIn(0, 255)
+        // v1.5.3: 물방울에서 뽑혀 나오며 알파 0.2→1.0 (물방울→거미 모핑)
+        spiderPaint.alpha = (255f * alpha * SpiderWebGeometry.pullOutAlpha(m)).roundToInt().coerceIn(0, 255)
         val sx = centerX + spiderOffsetX
         val sy = centerY + spiderOffsetY
         canvas.save()
@@ -665,7 +883,18 @@ class BubbleMetaballView(context: Context) : View(context) {
         val scX = gaitScaleX * gaitBreath
         val scY = gaitScaleY * gaitBreath
         if (scX != 1f || scY != 1f) canvas.scale(scX, scY)
-        canvas.drawBitmap(bmp, null, spiderDst, spiderPaint)
+        // v1.5.3: PNG 한 장을 6×6 메시로 휘어 다리 8개가 실제로 사박사박 교차 보행한다
+        SpiderGait.buildLegMesh(spiderMeshVerts, left, top, size, gaitPhase, gaitEnergy)
+        canvas.drawBitmapMesh(
+            bmp,
+            SpiderGaitSpec.MESH_COLS - 1,
+            SpiderGaitSpec.MESH_ROWS - 1,
+            spiderMeshVerts,
+            0,
+            null,
+            0,
+            spiderPaint
+        )
         canvas.restore()
     }
 

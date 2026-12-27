@@ -17,25 +17,26 @@ class SpiderOffsetTest {
     private fun mag(o: FloatArray) = hypot(o[0].toDouble(), o[1].toDouble()).toFloat()
 
     @Test
-    fun `default offset is 44dp above the finger`() {
-        assertEquals(-44f, SpiderOffsetGeometry.BASE_OFFSET_DP, 1e-4f)
+    fun `default offset is 68dp above the finger`() {
+        // v1.5.3: 44 → 68dp — 엄지손가락에 가리지 않고 또릿하게 보인다
+        assertEquals(-68f, SpiderOffsetGeometry.BASE_OFFSET_DP, 1e-4f)
         val o = SpiderOffsetGeometry.targetOffsetDp(0f, 0f)
         assertEquals(0f, o[0], 1e-4f)
-        assertEquals(-44f, o[1], 1e-4f)
-        assertEquals(44f, mag(o), 1e-3f)
+        assertEquals(-68f, o[1], 1e-4f)
+        assertEquals(68f, mag(o), 1e-3f)
     }
 
     @Test
-    fun `offset magnitude always stays between 42 and 48dp for any drag direction`() {
-        assertEquals(42f, SpiderOffsetGeometry.MIN_MAGNITUDE_DP, 1e-4f)
-        assertEquals(48f, SpiderOffsetGeometry.MAX_MAGNITUDE_DP, 1e-4f)
+    fun `offset magnitude always stays between 66 and 70dp for any drag direction`() {
+        assertEquals(66f, SpiderOffsetGeometry.MIN_MAGNITUDE_DP, 1e-4f)
+        assertEquals(70f, SpiderOffsetGeometry.MAX_MAGNITUDE_DP, 1e-4f)
         for (deg in 0 until 360 step 7) {
             val rad = Math.toRadians(deg.toDouble())
             val dx = kotlin.math.cos(rad).toFloat()
             val dy = kotlin.math.sin(rad).toFloat()
             val o = SpiderOffsetGeometry.targetOffsetDp(dx, dy)
             val m = mag(o)
-            assertTrue("$deg° 크기 $m 는 42~48dp 안", m in 42f - 1e-2f..48f + 1e-2f)
+            assertTrue("$deg° 크기 $m 는 66~70dp 안", m in 66f - 1e-2f..70f + 1e-2f)
             // 어느 방향으로 끌어도 거미는 손가락 위쪽에 있다
             assertTrue("$deg° 는 항상 위쪽(음수 y)", o[1] < 0f)
         }
@@ -53,13 +54,13 @@ class SpiderOffsetTest {
         assertTrue("오른쪽으로 끌면 오른쪽 위", right[0] > 10f)
         assertTrue("왼쪽으로 끌면 왼쪽 위", left[0] < -10f)
         assertEquals(-right[0], left[0], 1e-3f)
-        // 위로 끌면 더 위로(-48), 아래로 끌면 덜 위로(-42) — 다만 반대쪽(손가락 아래)으로는 가지 않는다
+        // 위로 끌면 더 위로(-70), 아래로 끌면 덜 위로(-66) — 다만 반대쪽(손가락 아래)으로는 가지 않는다
         val up = SpiderOffsetGeometry.targetOffsetDp(0f, -1f)
         val down = SpiderOffsetGeometry.targetOffsetDp(0f, 1f)
         assertEquals(0f, up[0], 1e-3f)
-        assertEquals(-48f, up[1], 1e-2f)
+        assertEquals(-70f, up[1], 1e-2f)
         assertEquals(0f, down[0], 1e-3f)
-        assertEquals(-42f, down[1], 1e-2f)
+        assertEquals(-66f, down[1], 1e-2f)
         assertTrue("위로 끌 때가 아래로 끌 때보다 거미가 더 위에 있다", up[1] < down[1])
     }
 

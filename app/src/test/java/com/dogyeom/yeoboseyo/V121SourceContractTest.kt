@@ -40,7 +40,7 @@ class V121SourceContractTest {
     fun `docked fillet is a tangent circular arc model not a cubic bezier bridge`() {
         val code = codeOnly(metaball)
         assertTrue(code.contains("DOCK_SINK_FACTOR = 0.08f"))
-        assertTrue(code.contains("BRIDGE_SNAP_FACTOR = 1.6f")) // v1.5.1: 2.4 → 1.6 (똑 부러지는 detach)
+        assertTrue(code.contains("BRIDGE_SNAP_FACTOR = 2.0f")) // v1.5.3: 1.6 → 2.0 (가늘고 긴 장력 브릿지)
         assertTrue(code.contains("acos("))
         assertTrue(code.contains("filletRadiusPx"))
         assertTrue(code.contains("wallHalfPx"))
@@ -64,8 +64,8 @@ class V121SourceContractTest {
         // 색·알파는 fillPaint 하나로
         assertTrue(drawBody.contains("fillPaint.color = accentColor"))
         assertTrue(drawBody.contains("canvas.drawPath(blobPath, fillPaint)"))
-        // 도킹 경로는 벽 직선 + 접선 원호(arcTo) 들로만 이어진다
-        val docked = code.substring(code.indexOf("private fun buildDockedPath("), code.indexOf("private fun drawIcon("))
+        // 도킹 경로는 벽 직선 + 접선 원호(arcTo) 들로만 이어진다 (v1.5.3: 장력 브릿지는 별도 buildTensionBridgePath)
+        val docked = code.substring(code.indexOf("private fun buildDockedPath("), code.indexOf("private fun buildTensionBridgePath("))
         assertTrue(docked.contains("path.lineTo(0f, cyTop)"))
         assertTrue(docked.contains("path.arcTo("))
         assertTrue(docked.contains("bubbleSweep"))
@@ -114,10 +114,10 @@ class V121SourceContractTest {
         // 뷰 setDock 시그니처에서 도킹 간격 인자가 빠졌다(뷰가 중심·가장자리에서 직접 계산) — v1.5.0: 4방향 dockEdge
         assertTrue(code.contains("v.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)"))
         assertTrue(code.contains("mv.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)"))
-        // v1.5.0: 4방향 도킹 경계·던지기 궤적은 DockEdgeGeometry 가 맡는다
+        // v1.5.0: 4방향 도킹 경계·던지기 궤적은 DockEdgeGeometry 가 맡는다 (v1.5.3: 놓으면 predictRelease — 안 던지면 원래 자리 복귀)
         assertTrue(code.contains("val bounds = dockBounds(lp.width / 2f)"))
-        assertTrue(code.contains("DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)"))
-        // 기존 물리·햅틱·끊김(v1.5.1: 1.6R)은 유지
+        assertTrue(code.contains("DockEdgeGeometry.predictRelease("))
+        // 기존 물리·햅틱·끊김(v1.5.3: 2.0R)은 유지
         assertTrue(code.contains("MetaballGeometry.shouldSnapOff(gap, r)"))
         assertTrue(code.contains("vibrateSnap()"))
         assertTrue(code.contains("squash.snapBack()"))

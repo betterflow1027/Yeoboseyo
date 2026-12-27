@@ -126,10 +126,14 @@ class V130SourceContractTest {
         val drawSpider = code.substring(code.indexOf("private fun drawSpider("), code.indexOf("private fun drawWeb("))
         assertTrue(drawSpider.contains("canvas.rotate(spiderRotationDeg + gaitTiltDeg)"))
         assertTrue(drawSpider.contains("SpiderWebGeometry.SPIDER_SIZE_FACTOR"))
-        assertTrue(drawSpider.contains("SPIDER_START_SCALE + (1f - SPIDER_START_SCALE) * m"))
+        // v1.5.3: 스케일은 뽑힘(0.55→0.92)·팝인(0.88→1.12→1.0) 계산값을 서비스에서 받고, 알파는 0.2→1.0
+        assertTrue(drawSpider.contains("spiderScaleFactor"))
+        assertTrue(drawSpider.contains("SpiderWebGeometry.pullOutAlpha(m)"))
         assertTrue(drawSpider.contains("SpiderWebGeometry.SPIDER_PIVOT_X"))
         assertTrue(drawSpider.contains("SpiderWebGeometry.SPIDER_PIVOT_Y"))
-        assertTrue(drawSpider.contains("canvas.drawBitmap(bmp, null, spiderDst, spiderPaint)"))
+        // v1.5.3: PNG 한 장을 6×6 메시로 휘어 다리 8개가 실제로 교차 보행한다
+        assertTrue(drawSpider.contains("SpiderGait.buildLegMesh("))
+        assertTrue(drawSpider.contains("canvas.drawBitmapMesh("))
     }
 
     @Test
@@ -163,7 +167,7 @@ class V130SourceContractTest {
     @Test
     fun `geometry formulas live in pure SpiderWebGeometry`() {
         val code = codeOnly(spider)
-        assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 1.6f")) // v1.5.1: 2.2 → 1.6
+        assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 2.0f")) // v1.5.3: 1.6 → 2.0
         assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.96f"))
         assertTrue(code.contains("const val RADIAL_COUNT = 12"))
         assertTrue(code.contains("const val RING_COUNT = 8"))
