@@ -22,7 +22,7 @@ class SettingsV150CodecTest {
         assertEquals("redknee", s.spiderSkin.key)
         assertEquals("레드니", s.spiderSkin.label)
         assertFalse("혼자 산책 모드 기본 OFF", s.spiderIdleRoamEnabled)
-        assertEquals(15, SettingsCodec.FIELD_COUNT)
+        assertEquals(16, SettingsCodec.FIELD_COUNT)
         assertEquals(2, SpiderSkin.entries.size)
         assertEquals(SpiderSkin.SAPPHIRE, SpiderSkin.fromKey("sapphire"))
         assertEquals("사파이어 블루", SpiderSkin.SAPPHIRE.label)

@@ -52,6 +52,7 @@ import com.dogyeom.yeoboseyo.MainActivity
 import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.AutoInputOps
 import com.dogyeom.yeoboseyo.core.BubbleGeometry
 import com.dogyeom.yeoboseyo.core.ClipboardAction
 import com.dogyeom.yeoboseyo.core.ClipboardSink
@@ -59,6 +60,8 @@ import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DockBounds
 import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.DockEdgeGeometry
+import com.dogyeom.yeoboseyo.core.DockFidget
+import com.dogyeom.yeoboseyo.core.FidgetPose
 import com.dogyeom.yeoboseyo.core.FootprintTrail
 import com.dogyeom.yeoboseyo.core.HoldSettingsSpec
 import com.dogyeom.yeoboseyo.core.HoldToSettingsGesture
@@ -126,6 +129,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val SPIDER_SCREEN_MARGIN_DP = 10
         /** v1.5.1: VelocityTracker 속도 상한(dp/s) — 과도한 튐 방지. */
         private const val RELEASE_MAX_VELOCITY_DP_S = 9000
+        /** v1.5.4: 듣기 캡슐을 닫고 입력창으로 포커스가 돌아오기를 기다리는 시간(ms). */
+        private const val AUTO_INSERT_FOCUS_DELAY_MS = 70L
+        /** v1.5.4: 꼼지락할 수 없는 상태일 때 다시 살피는 간격(ms) — 저빈도. */
+        private const val FIDGET_RETRY_MS = 2500L
 
         @Volatile
         var isRunning: Boolean = false
@@ -268,8 +275,35 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var silkAnchorY: Float = 0f
     /** 드래그 세션 먹잇감 미니게임(순수 상태) — 최고 기록 저장은 AppRepository. */
     private val preyGame = SpiderPreyGame()
-    /** v1.4.0: 캡슐 창이 열려 있는 동안만 등록하는 예측형 뒤로가기 콜백. */
+    /** v1.5.4: 캡슐 창이 열려 있는 동안만 등록하는 예측형 뒤로가기 콜백. */
     private var capsuleBackCallback: OnBackInvokedCallback? = null
+    // ── v1.5.4: 자동 입력 확인 캡슐(비포커스·비터치) ──────────
+    private var insertedCapsuleView: View? = null
+    private var insertedCapsuleParams: WindowManager.LayoutParams? = null
+    private val removeInsertedCapsuleRunnable = Runnable { removeInsertedCapsule() }
+
+    // ── v1.5.4: 도킹 물방울 다리 끝 꼼지락 이스터에그(저빈도 타이머) ──
+    private val dockFidget = DockFidget()
+    private var fidgetActive: Boolean = false
+    private var fidgetLastAt: Long = 0L
+    private val fidgetWakeRunnable = Runnable { onFidgetWake() }
+    private val fidgetFrameRunnable = object : Runnable {
+        override fun run() {
+            if (!fidgetActive || stopping) return
+            val now = SystemClock.uptimeMillis()
+            val dt = ((now - fidgetLastAt).coerceIn(1L, 40L)) / 1000f
+            fidgetLastAt = now
+            val pose = dockFidget.update(dt)
+            metaballView?.setDockFidget(pose)
+            if (pose.active) {
+                main.postDelayed(this, FRAME_MS)
+            } else {
+                fidgetActive = false
+                metaballView?.setDockFidget(FidgetPose.INACTIVE)
+                startFidgetWait()
+            }
+        }
+    }
 
     // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) ──────────────────
     private val roam = SpiderRoamController()
@@ -440,6 +474,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         isRunning = false
         main.removeCallbacks(frameRunnable)
         main.removeCallbacks(holdTicker)
+        cancelDockFidget()
+        removeInsertedCapsule()
         frameScheduled = false
         prefsSp?.unregisterOnSharedPreferenceChangeListener(prefListener)
         stopRecognition(cancel = true)
@@ -659,6 +695,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderEnabled = s.spiderDragEnabled
         resetSpiderVisual()
         syncMetaballGeometry()
+        // v1.5.4: 도킹 물방울 다리 끝 꼼지락 — 첫 꼼지락 예약(6~10초 뒤)
+        startFidgetWait()
     }
 
     /** 전체 화면 FLAG_NOT_TOUCHABLE 캔버스 — 터치는 아래의 터치 타깃 창으로 그대로 통과한다. */
@@ -729,8 +767,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val v = metaballView ?: return
         val s = AppRepository.settings.value
         v.setBodyStyle(accentArgb(), s.bubbleAlphaPct / 100f, bubbleSizePx / 2f)
-        // v1.5.1: 타란툴라 스킨 — 도킹 벽은 캔버스 경계 그 자체라 별도 인셋을 넘기지 않는다
-        v.setSpiderSkin(s.spiderSkin)
+        // v1.5.4: 타란툴라는 테마 컬러 하나로 자동 합성된다(별도 스킨 선택 없음) — 뷰가 accentColor 로 실시간 변환
     }
 
     /** 서비스 상태(중심·가장자리·필렛·다리·스쿼시)를 캔버스에 반영한다. */
@@ -773,6 +810,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         bubbleTouching = true
+                        // v1.5.4: 탭·드래그 등 손이 닿으면 꼼지락 이스터에그 즉시 중단
+                        cancelDockFidget()
                         // v1.5.0: 산책 중 터치 — 그 자리에서 멈춘다(탭이면 STT, 드래그면 사용자 드래그 우선)
                         if (roamActive) roam.pause()
                         // 스냅 비행 중에 누르면 그 자리에서 멈춘다
@@ -942,6 +981,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         }
                         tracker?.recycle()
                         tracker = null
+                        // v1.5.4: 손을 뗀 뒤 유휴 상태로 돌아가면 꼼지락 예약을 다시 건다(이미 열린 다이얼·캡슐이면 재시도)
+                        if (!moved) startFidgetWait()
                     }
                 }
                 return true
@@ -1281,6 +1322,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                     roam.stop()
                     roamFootprints.clear()
                     roamGaitEnergy = 0f
+                    // v1.5.4: 도킹 유휴로 돌아왔으면 꼼지락 예약
+                    startFidgetWait()
                 }
             }
         }
@@ -1533,6 +1576,51 @@ class FloatingBubbleService : Service(), RecognitionListener {
         metaballView?.setDock(dockEdge, true, 0f, 1f)
         AppRepository.updateSettings(this) { it.copy(bubbleX = lp.x, bubbleY = lp.y) }
         AppRepository.recordDockEdge(this, dockEdge)
+        // v1.5.4: 벽에 다시 붙으면 꼼지락 예약
+        startFidgetWait()
+    }
+
+    // ── v1.5.4: 도킹 물방울 다리 끝 꼼지락 이스터에그 ──────────
+
+    /** 지금 꼼지락을 보여 줘도 되는 유휴 도킹 상태인지 — 탭·드래그·다이얼·산책·비행 중엔 없다. */
+    private fun canFidget(): Boolean =
+        attachedToWall && !flightActive && !spiderDragging && !spiderInFlight && !spiderLanded &&
+            !roamActive && !roamFading && dialView == null && capsuleRoot == null &&
+            !bubbleTouching && !holdGesture.isHolding && !tailRecoilActive &&
+            state == CapsuleState.HIDDEN && !stopping
+
+    /** 6~10초 랜덤 대기를 새로 뽑아 저빈도 타이머를 건다(대기 중 프레임 루프 없음). */
+    private fun startFidgetWait() {
+        if (stopping || fidgetActive) return
+        main.removeCallbacks(fidgetWakeRunnable)
+        dockFidget.scheduleNext()
+        val delayMs = (dockFidget.waitSec * 1000f).toLong().coerceAtLeast(500L)
+        main.postDelayed(fidgetWakeRunnable, delayMs)
+    }
+
+    private fun onFidgetWake() {
+        if (stopping) return
+        if (!canFidget()) {
+            // 다이얼·캡슐·산책 등으로 지금은 못 보여 준다 — 잠시 뒤 다시 살핀다
+            main.removeCallbacks(fidgetWakeRunnable)
+            main.postDelayed(fidgetWakeRunnable, FIDGET_RETRY_MS)
+            return
+        }
+        dockFidget.beginPeek()
+        metaballView?.setDockFidget(dockFidget.currentPose())
+        fidgetActive = true
+        fidgetLastAt = SystemClock.uptimeMillis()
+        main.removeCallbacks(fidgetFrameRunnable)
+        main.postDelayed(fidgetFrameRunnable, FRAME_MS)
+    }
+
+    /** 탭 · 드래그 · 다이얼 · 산책 · 비행 — 꼼지락 즉시 중단. */
+    private fun cancelDockFidget() {
+        main.removeCallbacks(fidgetWakeRunnable)
+        main.removeCallbacks(fidgetFrameRunnable)
+        fidgetActive = false
+        dockFidget.cancel()
+        metaballView?.setDockFidget(FidgetPose.INACTIVE)
     }
 
     // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) ─────────────────
@@ -1547,6 +1635,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
     /** v1.5.0: 산책 시작 — 도킹 앵커 기준 웹을 펴고, 거미줄 위에 먹잇감 3~4마리를 놓는다. */
     private fun tryStartRoam() {
         if (!canStartRoam()) return
+        cancelDockFidget()
         val lp = bubbleParams ?: return
         val (fw, fh) = frameSize()
         if (fw <= 0 || fh <= 0) return
@@ -1724,6 +1813,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
         resetSpiderVisual()
         syncMetaballGeometry()
+        // v1.5.4: 도킹으로 돌아왔으면 꼼지락 예약
+        if (returnToDock) startFidgetWait()
     }
 
     /** v1.5.0: 산책 중 드래그 — 산책 시각을 접고 그 자리에서 사용자 드래그로 넘어간다. */
@@ -1865,6 +1956,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun removeBubbleWindow() {
         cancelFlight()
+        cancelDockFidget()
         roamActive = false
         roamFading = false
         roam.stop()
@@ -1919,8 +2011,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun openCapsule() {
         if (capsuleRoot != null) return
+        // v1.5.4: 탭 → 꼼지락 이스터에그 즉시 중단
+        cancelDockFidget()
         // v1.5.0: 산책 중 탭 → 즉시 STT — 타란툴라가 물방울 도킹 자리로 돌아온다
         if (roamActive || roamFading) endRoamReturnToDock()
+        addCapsuleWindow()
+        startListeningFresh()
+    }
+
+    /** v1.5.4: 캡슐 창 생성(포커스·뒤로가기 콜백 포함) — 듣기 시작과 분리해 DONE 복귀에도 재사용한다. */
+    private fun addCapsuleWindow() {
+        if (capsuleRoot != null) return
         val root = buildCapsuleRoot()
         val (sw, _) = screenSize()
         val lp = WindowManager.LayoutParams(
@@ -1940,7 +2041,6 @@ class FloatingBubbleService : Service(), RecognitionListener {
         capsuleRoot = root
         capsuleParams = lp
         installCapsuleBackClose(root)
-        startListeningFresh()
     }
 
     /**
@@ -1977,6 +2077,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         recognizerText.reset()
         finalText = ""
         pendingTarget = null
+        // v1.5.4: 캡슐이 접히고 유휴로 돌아왔으면 꼼지락 예약
+        startFidgetWait()
     }
 
     private fun removeCapsuleWindow() {
@@ -2444,6 +2546,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     /**
      * 인식 완료(또는 완료 탭): 히스토리 기록 → 길게 누르기로 미리 고른 대상이 있으면 그곳으로 바로 보내고,
+     * v1.5.4: 설정 ON + 접근성 서비스 활성 + 편집 가능한 포커스 입력창이 있으면 받아쓴 글을 그 자리에 바로 끼워 넣는다.
      * 아니면 설정에 따라 한 손 부채꼴 다이얼(기본)·하단 캡슐 공유 칩·기본 공유 시트를 연다.
      * 자동 복사·복사됨 배지·토스트는 없다. 복사는 '클립보드'를 골랐을 때만 한다.
      */
@@ -2470,6 +2573,37 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
 
         val s = AppRepository.settings.value
+        // v1.5.4: 선택된 입력창에 바로 넣기 — 권한이 꺼져 있거나 입력창이 없으면 기존 다이얼/공유로 fallback
+        if (s.autoPasteFocusedInput) {
+            val acc = YeoboseyoAccessibilityService.activeInstance
+            if (acc != null && AutoInputOps.canAutoInsert(true, true, acc.hasFocusedEditableInput())) {
+                // 듣기 캡슐을 먼저 접어 원래 앱 입력창으로 포커스를 돌려준 뒤, 잠깐 뒤 그 자리에 끼워 넣는다
+                removeCapsuleWindow()
+                main.postDelayed({ finishAutoInsert(acc, text) }, AUTO_INSERT_FOCUS_DELAY_MS)
+                return
+            }
+        }
+        deliverRecognizedText(text, s)
+    }
+
+    /** v1.5.4: 포커스가 돌아온 입력창에 받아쓴 글을 넣는다. 실패하면 기존 다이얼/공유 흐름으로 안전하게 넘어간다. */
+    private fun finishAutoInsert(acc: YeoboseyoAccessibilityService, text: String) {
+        if (stopping) return
+        val inserted = runCatching { acc.insertIntoFocusedInput(text) }.getOrDefault(false)
+        if (inserted) {
+            // 짧은 완료 햅틱 + 조용한 확인 캡슐("입력창에 넣었어요 ✓") 후 즉시 대기 복귀
+            state = CapsuleState.HIDDEN
+            recognizerText.reset()
+            vibrateLight()
+            showInsertedCapsule()
+            startFidgetWait()
+            return
+        }
+        deliverRecognizedText(text, AppRepository.settings.value)
+    }
+
+    /** STT 완료 후 전달 경로 — 설정에 따라 기본 공유 시트 · 부채꼴 다이얼 · 하단 캡슐 공유 칩. */
+    private fun deliverRecognizedText(text: String, s: AppSettings) {
         if (s.autoShareSheet) {
             // 설정 ON: 캡슐을 접고 기본 시스템 공유 시트를 바로 연다(고른 앱은 EXTRA_CHOSEN_COMPONENT 로 추적).
             ShareHelper.shareViaSheet(this, text)
@@ -2482,7 +2616,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
             openDial(DialMode.AFTER_STT)
             return
         }
-
+        // 하단 캡슐 공유 칩 모드 — 자동 입력 fallback 으로 캡슐이 접혀 있었다면 다시 세워 DONE 상태로 보여 준다
+        if (capsuleRoot == null) addCapsuleWindow()
+        state = CapsuleState.DONE
+        finalText = text
         statusView?.text = ShareRowOps.DONE_STATUS
         statusView?.setTextColor(OverlayColors.accentOnDark(accentHex()))
         textView?.text = text
@@ -2491,10 +2628,56 @@ class FloatingBubbleService : Service(), RecognitionListener {
         updateActionsRow()
     }
 
+    /**
+     * v1.5.4: 자동 입력 성공 확인 캡슐 — 토스트 대신 조용한 알약 한 줄("입력창에 넣었어요 ✓").
+     * 포커스를 가져가지 않는 FLAG_NOT_FOCUSABLE · FLAG_NOT_TOUCHABLE 이라 키보드·입력창을 방해하지 않는다.
+     */
+    private fun showInsertedCapsule() {
+        removeInsertedCapsule()
+        val tv = TextView(this).apply {
+            text = AutoInputOps.CONFIRM_TEXT
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(OverlayColors.TextMain)
+            gravity = Gravity.CENTER
+            background = roundedBg(OverlayColors.CapsuleBg, dp(24).toFloat(), Color.parseColor("#26FFFFFF"), dp(1))
+            setPadding(dp(18), dp(11), dp(18), dp(11))
+            elevation = dp(10).toFloat()
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = navBarHeight() + dp(24)
+        }
+        runCatching { wm.addView(tv, lp) }.onFailure { return }
+        insertedCapsuleView = tv
+        insertedCapsuleParams = lp
+        main.removeCallbacks(removeInsertedCapsuleRunnable)
+        main.postDelayed(removeInsertedCapsuleRunnable, AutoInputOps.CONFIRM_CAPSULE_MS)
+    }
+
+    private fun removeInsertedCapsule() {
+        main.removeCallbacks(removeInsertedCapsuleRunnable)
+        val v = insertedCapsuleView ?: return
+        insertedCapsuleView = null
+        insertedCapsuleParams = null
+        if (v.isAttachedToWindow) runCatching { wm.removeView(v) }
+    }
+
     // ── 한 손 부채꼴 다이얼 ──────────────────────────────────
 
     private fun openDial(mode: DialMode) {
         if (dialView != null) return
+        // v1.5.4: 다이얼이 열리면 꼼지락 즉시 중단
+        cancelDockFidget()
         val lpBubble = bubbleParams ?: return
         val s = AppRepository.settings.value
         val chips = ShareRowOps.chips(AppRepository.recent.value, s.recentCount)
@@ -2579,6 +2762,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         state = CapsuleState.HIDDEN
         recognizerText.reset()
         finalText = ""
+        // v1.5.4: 다이얼이 닫히고 유휴로 돌아왔으면 꼼지락 예약
+        startFidgetWait()
     }
 
     private fun onDialSelect(index: Int) {

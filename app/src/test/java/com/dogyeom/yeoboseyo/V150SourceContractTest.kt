@@ -89,24 +89,25 @@ class V150SourceContractTest {
     }
 
     @Test
-    fun `view loads the selected skin and the settings tab shows two skin chips with previews`() {
+    fun `v1_5_4 hybrid tarantula replaces skin chips with live theme color composition`() {
+        // v1.5.4: 별도 스킨 선택 칩 UI 제거 — 테마 컬러 하나로 3단 마스크를 실시간 합성한다
         val v = codeOnly(view)
-        assertTrue(v.contains("R.drawable.ic_spider_redknee"))
-        assertTrue(v.contains("R.drawable.ic_spider_sapphire"))
-        assertTrue(v.contains("fun setSpiderSkin(skin: SpiderSkin)"))
-        assertTrue(v.contains("spiderBitmapFor(spiderSkin)"))
+        assertTrue(v.contains("R.drawable.ic_tarantula_base_mask"))
+        assertTrue(v.contains("R.drawable.ic_tarantula_accent_mask"))
+        assertTrue(v.contains("R.drawable.ic_tarantula_overlay"))
+        assertTrue(v.contains("PorterDuffColorFilter(colors.bodyArgb, PorterDuff.Mode.SRC_IN)"))
+        assertTrue(v.contains("PorterDuffColorFilter(colors.accentArgb, PorterDuff.Mode.SRC_IN)"))
+        assertTrue(v.contains("spiderBitmapFor(accentColor)"))
         assertTrue(v.contains("inScaled = false"))
+        assertFalse("v1.5.4: 뷰가 스킨 선택을 받지 않는다", v.contains("fun setSpiderSkin(skin: SpiderSkin)"))
 
         val u = codeOnly(ui)
         val settingsTab = u.substring(u.indexOf("private fun SettingsTab("), u.indexOf("private fun ColorPickerModal("))
-        assertTrue(settingsTab.contains("타란툴라 스킨"))
-        assertTrue(settingsTab.contains("SpiderSkin.entries"))
-        assertTrue(settingsTab.contains("R.drawable.ic_spider_redknee"))
-        assertTrue(settingsTab.contains("R.drawable.ic_spider_sapphire"))
-        assertTrue(settingsTab.contains("it.copy(spiderSkin = skin)"))
-        assertTrue(settingsTab.contains("painterResource(id = previewId)"))
-        assertTrue(settingsTab.contains("skin.label"))
+        assertFalse("v1.5.4: 스킨 선택 칩 UI 제거", settingsTab.contains("SpiderSkin.entries"))
+        assertFalse(settingsTab.contains("타란툴라 스킨"))
+        assertFalse(settingsTab.contains("it.copy(spiderSkin = skin)"))
 
+        // 저장 호환을 위해 설정 모델의 spiderSkin 자리는 그대로 남긴다(16필드)
         val a = codeOnly(appTarget)
         assertTrue(a.contains("val spiderSkin: SpiderSkin = SpiderSkin.DEFAULT"))
         assertTrue(a.contains("v.spiderSkin.key"))

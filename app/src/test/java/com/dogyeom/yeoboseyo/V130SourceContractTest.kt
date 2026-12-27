@@ -54,7 +54,7 @@ class V130SourceContractTest {
     fun `settings has spider drag toggle default on and codec is 15 fields`() {
         val code = codeOnly(appTarget)
         assertTrue("spiderDragEnabled 기본 ON", code.contains("val spiderDragEnabled: Boolean = true"))
-        assertTrue("SettingsCodec 15필드", code.contains("const val FIELD_COUNT = 15"))
+        assertTrue("SettingsCodec 16필드(v1.5.4)", code.contains("const val FIELD_COUNT = 16"))
         assertTrue("13번째 필드 인코딩", code.contains("if (v.spiderDragEnabled) 1 else 0"))
         assertTrue("12필드 이하 저장값은 기본 ON 복원", code.contains("p.getOrNull(12)?.toIntOrNull() ?: 1"))
     }
@@ -64,7 +64,7 @@ class V130SourceContractTest {
         val code = codeOnly(ui)
         val settingsTab = code.substring(code.indexOf("private fun SettingsTab("), code.indexOf("private fun ColorPickerModal("))
         assertTrue(settingsTab.contains("드래그 거미 웹 변신"))
-        assertTrue(settingsTab.contains("버블을 끌면 타란툴라로 변신해 거미줄을 타고 이동해요"))
+        assertTrue(settingsTab.contains("테마 컬러로 물든 타란툴라로 변신해 거미줄을 타고 이동해요"))
         assertTrue(settingsTab.contains("checked = settings.spiderDragEnabled"))
         assertTrue(settingsTab.contains("it.copy(spiderDragEnabled = on)"))
         // 기존 5초 꾹 누르기 스위치도 그대로
@@ -92,7 +92,7 @@ class V130SourceContractTest {
         // 컬러 타입 6 = RGBA (투명 배경)
         assertEquals(6, bytes[25].toInt())
         val v = codeOnly(view)
-        assertTrue("v1.5.0 타란툴라 스킨 drawable 참조", v.contains("R.drawable.ic_spider_redknee") && v.contains("R.drawable.ic_spider_sapphire"))
+        assertTrue("v1.5.4 하이브리드 타란툴라 3단 마스크 drawable 참조", v.contains("R.drawable.ic_tarantula_base_mask") && v.contains("R.drawable.ic_tarantula_accent_mask") && v.contains("R.drawable.ic_tarantula_overlay"))
         assertTrue("원본 픽셀 그대로(밀도 스케일 없음)", v.contains("inScaled = false"))
     }
 

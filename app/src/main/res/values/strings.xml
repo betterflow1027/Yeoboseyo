@@ -5,4 +5,7 @@
     <string name="notif_channel_desc">플로팅 버튼이 켜져 있는 동안 표시되는 알림</string>
     <string name="notif_title">여보세요</string>
     <string name="notif_text">어디서든 마이크 버블을 눌러 말하세요</string>
+    <string name="accessibility_service_label">여보세요 입력창 자동 입력</string>
+    <string name="accessibility_service_summary">말한 글자를 커서가 놓인 입력창에 바로 넣어 줘요</string>
+    <string name="accessibility_service_description">카카오톡·문자·검색창처럼 커서가 놓인 편집 가능한 입력창을 찾아, 말을 마친 순간 받아쓴 글자를 그 자리에 넣습니다. 입력창 내용을 읽어 저장하거나 외부로 보내지 않으며, 여보세요 안에서만 쓰입니다.</string>
 </resources>

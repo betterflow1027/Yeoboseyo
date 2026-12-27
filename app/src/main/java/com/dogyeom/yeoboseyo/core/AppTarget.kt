@@ -86,7 +86,12 @@ data class AppSettings(
     /** 1.5.0 타란툴라 스킨 — 레드니(기본) / 사파이어 블루. */
     val spiderSkin: SpiderSkin = SpiderSkin.DEFAULT,
     /** 1.5.0 혼자 산책 모드(멍때리기 펫) — 기본 OFF. 평소 업무·타이핑을 방해하지 않는다. */
-    val spiderIdleRoamEnabled: Boolean = false
+    val spiderIdleRoamEnabled: Boolean = false,
+    /**
+     * v1.5.4 선택된 입력창에 바로 넣기(접근성) — 기본 ON.
+     * 접근성 서비스가 꺼져 있거나 편집 가능한 포커스 입력창이 없으면 기존처럼 부채꼴 다이얼로 안전하게 넘어간다.
+     */
+    val autoPasteFocusedInput: Boolean = true
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
@@ -106,10 +111,11 @@ data class AppSettings(
 
 object SettingsCodec {
     /**
-     * 현재 저장 필드 수(1.0.1: 8 → 1.1.0: 11 → 1.2.0: 12 → 1.3.0: 13 → v1.5.0: spiderSkin·spiderIdleRoamEnabled 추가 = 15).
-     * 기존 7~13필드 저장값은 새 필드를 기본값(레드니 · 산책 OFF)으로 안전 복원한다.
+     * 현재 저장 필드 수(1.0.1: 8 → 1.1.0: 11 → 1.2.0: 12 → 1.3.0: 13 → v1.5.0: 15 → v1.5.4: autoPasteFocusedInput 추가 = 16).
+     * 기존 7~15필드 저장값은 새 필드를 기본값(자동 입력 ON)으로 안전 복원한다.
+     * v1.5.4 부터 타란툴라는 테마 컬러 하나로 자동 합성되지만, 저장 호환을 위해 spiderSkin 자리는 그대로 둔다.
      */
-    const val FIELD_COUNT = 15
+    const val FIELD_COUNT = 16
 
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
@@ -125,7 +131,8 @@ object SettingsCodec {
             if (v.longPressSettingsEnabled) 1 else 0,
             if (v.spiderDragEnabled) 1 else 0,
             v.spiderSkin.key,
-            if (v.spiderIdleRoamEnabled) 1 else 0
+            if (v.spiderIdleRoamEnabled) 1 else 0,
+            if (v.autoPasteFocusedInput) 1 else 0
         ).joinToString("|")
     }
 
@@ -157,7 +164,9 @@ object SettingsCodec {
             // v1.4.0 이하 저장값(≤13필드)에는 이 필드가 없음 → 기본 레드니로 안전 복원
             spiderSkin = SpiderSkin.fromKey(p.getOrNull(13)),
             // v1.4.0 이하 저장값(≤13필드)에는 이 필드가 없음 → 기본 OFF(false) — 평소엔 산책하지 않는다
-            spiderIdleRoamEnabled = (p.getOrNull(14)?.toIntOrNull() ?: 0) != 0
+            spiderIdleRoamEnabled = (p.getOrNull(14)?.toIntOrNull() ?: 0) != 0,
+            // v1.5.3 이하 저장값(≤15필드)에는 이 필드가 없음 → 기본 ON(true) — 권한 없으면 다이얼로 fallback
+            autoPasteFocusedInput = (p.getOrNull(15)?.toIntOrNull() ?: 1) != 0
         ).sanitized()
     }
 }

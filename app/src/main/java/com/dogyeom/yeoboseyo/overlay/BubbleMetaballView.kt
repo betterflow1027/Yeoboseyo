@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -16,8 +18,13 @@ import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DockBlob
 import com.dogyeom.yeoboseyo.core.DockEdge
+import com.dogyeom.yeoboseyo.core.DockFidgetSpec
+import com.dogyeom.yeoboseyo.core.DockSilk
+import com.dogyeom.yeoboseyo.core.DockSilkSpec
 import com.dogyeom.yeoboseyo.core.DockWall
+import com.dogyeom.yeoboseyo.core.FidgetPose
 import com.dogyeom.yeoboseyo.core.Footprint
+import com.dogyeom.yeoboseyo.core.HybridTint
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import com.dogyeom.yeoboseyo.core.Prey
 import com.dogyeom.yeoboseyo.core.PreyKind
@@ -25,7 +32,6 @@ import com.dogyeom.yeoboseyo.core.ScorePopup
 import com.dogyeom.yeoboseyo.core.SpiderGait
 import com.dogyeom.yeoboseyo.core.SpiderGaitSpec
 import com.dogyeom.yeoboseyo.core.SpiderPreySpec
-import com.dogyeom.yeoboseyo.core.SpiderSkin
 import com.dogyeom.yeoboseyo.core.SpiderWebGeometry
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -127,6 +133,25 @@ class BubbleMetaballView(context: Context) : View(context) {
     private val silkPath = Path()
     /** v1.5.3: 벽 쪽 잔여 꼭지(테일) 탄성 복원 경로. */
     private val tailPath = Path()
+    /** v1.5.4: 도킹 물방울에 걸린 실크 가닥 경로 + 다리 끝 꼼지락 경로. */
+    private val dockSilkPath = Path()
+    private val fidgetPath = Path()
+    private val dockSilkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fidgetOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fidgetLegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fidgetJointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val ringRect = RectF()
     private val spiderDst = RectF()
     /** v1.5.3: 다리 8개 교차 보행 — 6×6 메시 정점 버퍼(재사용). */
@@ -141,20 +166,74 @@ class BubbleMetaballView(context: Context) : View(context) {
         if (resId > 0) resources.getDimensionPixelSize(resId).toFloat() else dp(26f)
     }
 
-    /** v1.3.0 → v1.5.0: 현재 타란툴라 스킨 비트맵(512×512 RGBA). 밀도 스케일 없이 원본을 그대로 쓴다. */
-    private val spiderBitmaps = HashMap<SpiderSkin, Bitmap?>()
-    private fun spiderBitmapFor(skin: SpiderSkin): Bitmap? = spiderBitmaps.getOrPut(skin) {
-        runCatching {
+    // ── v1.5.4: 하이브리드 타란툴라 3단 레이어(바디·포인트·순백/눈/외곽선) ──
+    /** 512×512 마스크 3장 — 리소스에서 1회만 디코드해 둔다. */
+    private var tarantulaBaseMask: Bitmap? = null
+    private var tarantulaAccentMask: Bitmap? = null
+    private var tarantulaOverlay: Bitmap? = null
+    private var tarantulaMasksLoaded = false
+    /** 현재 테마 색으로 합성한 실시간 캐시 — bubbleColor(accentColor)가 바뀔 때만 1회 재생성. */
+    private var hybridSpider: Bitmap? = null
+    private var hybridSpiderColor: Int = 0
+    private val hybridTintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** v1.5.4: 도킹 물방울 다리 끝 꼼지락 이스터에그 포즈(서비스가 저빈도로 갱신). */
+    private var dockFidgetPose: FidgetPose = FidgetPose.INACTIVE
+
+    private fun loadTarantulaMasks() {
+        if (tarantulaMasksLoaded) return
+        tarantulaMasksLoaded = true
+        fun decode(resId: Int): Bitmap? = runCatching {
             val opts = BitmapFactory.Options().apply {
                 inScaled = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val resId = when (skin) {
-                SpiderSkin.REDKNEE -> R.drawable.ic_spider_redknee
-                SpiderSkin.SAPPHIRE -> R.drawable.ic_spider_sapphire
-            }
             BitmapFactory.decodeResource(resources, resId, opts)
         }.getOrNull()
+        tarantulaBaseMask = decode(R.drawable.ic_tarantula_base_mask)
+        tarantulaAccentMask = decode(R.drawable.ic_tarantula_accent_mask)
+        tarantulaOverlay = decode(R.drawable.ic_tarantula_overlay)
+    }
+
+    /**
+     * v1.5.4 3단 레이어 합성 — [color] 하나로 타란툴라를 실시간 변환한다.
+     *  ① 딥 테마 바디 마스크를 [HybridColors.bodyArgb] 로 SRC_IN 틴트
+     *  ② 쨍한 포인트 마스크를 [HybridColors.accentArgb] 로 SRC_IN 틴트
+     *  ③ 순백 줄무늬 · 유광 검은 눈 · 외곽선 오버레이는 틴트 없이 맨 위에 그대로.
+     */
+    private fun composeHybridSpider(color: Int): Bitmap? {
+        loadTarantulaMasks()
+        val base = tarantulaBaseMask ?: return null
+        val accent = tarantulaAccentMask ?: return null
+        val overlay = tarantulaOverlay ?: return null
+        val colors = HybridTint.colorsForArgb(color)
+        val out = runCatching {
+            Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        }.getOrNull() ?: return null
+        val c = Canvas(out)
+        hybridTintPaint.colorFilter = PorterDuffColorFilter(colors.bodyArgb, PorterDuff.Mode.SRC_IN)
+        c.drawBitmap(base, 0f, 0f, hybridTintPaint)
+        hybridTintPaint.colorFilter = PorterDuffColorFilter(colors.accentArgb, PorterDuff.Mode.SRC_IN)
+        c.drawBitmap(accent, 0f, 0f, hybridTintPaint)
+        hybridTintPaint.colorFilter = null
+        c.drawBitmap(overlay, 0f, 0f, hybridTintPaint)
+        return out
+    }
+
+    /** 테마색 키로 캐시된 하이브리드 타란툴라 비트맵 — 색이 바뀔 때만 다시 합성(1회). */
+    private fun spiderBitmapFor(color: Int): Bitmap? {
+        val key = color or 0xFF000000.toInt()
+        if (hybridSpider != null && hybridSpiderColor == key) return hybridSpider
+        val bmp = composeHybridSpider(key) ?: return hybridSpider
+        hybridSpider = bmp
+        hybridSpiderColor = key
+        return bmp
+    }
+
+    /** v1.5.4: 도킹 물방울 다리 끝 꼼지락 포즈 설정. */
+    fun setDockFidget(pose: FidgetPose) {
+        if (dockFidgetPose == pose) return
+        dockFidgetPose = pose
+        invalidate()
     }
 
     // ── 서비스가 갱신하는 상태 ──────────────────────────────
@@ -195,9 +274,6 @@ class BubbleMetaballView(context: Context) : View(context) {
 
     // ── v1.3.0 드래그 거미 웹 변신 상태 ─────────────────────
     var spiderEnabled: Boolean = true
-        private set
-    /** v1.5.0: 선택된 타란툴라 스킨(레드니 / 사파이어 블루). */
-    var spiderSkin: SpiderSkin = SpiderSkin.DEFAULT
         private set
     /** 0 = 물방울+펄스, 1 = 거미 (그 사이는 크로스페이드 + 스케일). */
     private var spiderMorph: Float = 0f
@@ -267,13 +343,6 @@ class BubbleMetaballView(context: Context) : View(context) {
         this.attached = attached
         this.stretch = stretch
         this.fillet = fillet
-        invalidate()
-    }
-
-    /** v1.5.0: 타란툴라 스킨 선택(레드니 / 사파이어 블루). */
-    fun setSpiderSkin(skin: SpiderSkin) {
-        if (spiderSkin == skin) return
-        spiderSkin = skin
         invalidate()
     }
 
@@ -516,6 +585,12 @@ class BubbleMetaballView(context: Context) : View(context) {
                 drawPulseScreen(canvas, r, dropAlpha, centerX + dx, centerY + dy)
                 canvas.restore()
             } else {
+                // v1.5.4: 도킹 상태(d=0) — 물방울 뒤에 은은한 실크 가닥 + 꼼지락 다리 끝을 먼저 깔고 본체를 그린다
+                //          (본체가 안쪽을 덮어 가장자리 밖으로 살짝 내민 부분만 보인다)
+                if (dropAlpha > 0.02f && blob.stretch <= MetaballGeometry.TENSION_MIN_STRETCH) {
+                    drawDockSilk(canvas, r, w, h, dropAlpha)
+                    drawDockFidget(canvas, r, w, h, dropAlpha)
+                }
                 drawDockedDrop(canvas, r, w, h, dropAlpha, blob, dropScale)
             }
         }
@@ -734,6 +809,129 @@ class BubbleMetaballView(context: Context) : View(context) {
     }
 
     /**
+     * v1.5.4: 도킹 물방울 위·아래(상·하는 좌·우)로 뻗는 은은한 실크 2~3가닥.
+     *  - 로컬 도킹 프레임(벽 x=0 · +x 안쪽 · y 벽 방향)의 베이지어를 `drawTailRecoil` 과 같은 4방향 변환으로 그린다.
+     *  - 본체 뒤(먼저)에 그려 실루엣 어깨에서 벽 바깥쪽으로 자연스럽게 이어지는 가닥만 보인다.
+     */
+    private fun drawDockSilk(canvas: Canvas, r: Float, w: Float, h: Float, alpha: Float) {
+        if (alpha <= 0.01f) return
+        // 실크 가닥 색 = 쨍한 테마 포인트(밝은 벽지·어두운 화면 모두에서 은은하게 보인다)
+        val ink = HybridTint.colorsForArgb(accentColor).accentArgb
+        val strands = DockSilk.strands()
+        for (i in 0 until DockSilkSpec.STRAND_COUNT) {
+            val s = strands.getOrNull(i) ?: continue
+            val pts = DockSilk.localPoints(i, r)
+            dockSilkPath.reset()
+            dockSilkPath.moveTo(pts[0], pts[1])
+            dockSilkPath.cubicTo(pts[2], pts[3], pts[4], pts[5], pts[6], pts[7])
+            dockSilkPaint.strokeWidth = dp(s.strokeDp)
+            val a = (s.alpha * alpha * 255f).roundToInt().coerceIn(0, 255)
+            dockSilkPaint.color = withAlpha(ink, a)
+            when (edge) {
+                DockEdge.LEFT -> {
+                    canvas.save()
+                    canvas.translate(0f, centerY)
+                    canvas.drawPath(dockSilkPath, dockSilkPaint)
+                    canvas.restore()
+                }
+                DockEdge.RIGHT -> {
+                    canvas.save()
+                    canvas.translate(w, centerY)
+                    canvas.scale(-1f, 1f)
+                    canvas.drawPath(dockSilkPath, dockSilkPaint)
+                    canvas.restore()
+                }
+                DockEdge.TOP -> {
+                    // rotate(+90°): 로컬 +x(깊이) → 화면 +y(아래), 로컬 +y → 화면 −x
+                    canvas.save()
+                    canvas.translate(centerX, 0f)
+                    canvas.rotate(90f)
+                    canvas.drawPath(dockSilkPath, dockSilkPaint)
+                    canvas.restore()
+                }
+                DockEdge.BOTTOM -> {
+                    // rotate(−90°): 로컬 +x(깊이) → 화면 −y(위), 로컬 +y → 화면 +x
+                    canvas.save()
+                    canvas.translate(centerX, h)
+                    canvas.rotate(-90f)
+                    canvas.drawPath(dockSilkPath, dockSilkPaint)
+                    canvas.restore()
+                }
+            }
+        }
+    }
+
+    /**
+     * v1.5.4: 가끔 안에 숨어 있다 다리 끝 1~2개가 물방울 가장자리 밖으로 살짝 꼼지락 내밀었다 들어간다.
+     *  - 화면과 마주 보는 원호(벽 반대쪽 ±26~75°)에서 내민다 — 본체 뒤에 그려 밖으로 나온 끝만 보인다.
+     *  - 몸통 딥 테마색 + 어두운 받침 + 관절 포인트(쨍한 테마색) + 작은 순백 반짝이.
+     */
+    private fun drawDockFidget(canvas: Canvas, r: Float, w: Float, h: Float, alpha: Float) {
+        val pose = dockFidgetPose
+        if (!pose.active || pose.extend <= 0.001f) return
+        val colors = HybridTint.colorsForArgb(accentColor)
+        // 벽 방향(중심 → 벽) · 안쪽 방향(벽 반대쪽, +x 로컬) · 벽을 따라가는 접선
+        val wallX: Float
+        val wallY: Float
+        when (edge) {
+            DockEdge.LEFT -> { wallX = -1f; wallY = 0f }
+            DockEdge.RIGHT -> { wallX = 1f; wallY = 0f }
+            DockEdge.TOP -> { wallX = 0f; wallY = -1f }
+            DockEdge.BOTTOM -> { wallX = 0f; wallY = 1f }
+        }
+        val inX = -wallX
+        val inY = -wallY
+        // 접선 — 왼·오 도킹은 화면 아래(+y), 상·하 도킹은 화면 오른쪽(+x)이 leg 0..3 쪽
+        val tanX = -wallY
+        val tanY = wallX
+        val outlineA = (alpha * 0.88f * 255f).roundToInt().coerceIn(0, 255)
+        val bodyA = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        for (k in 0..1) {
+            val leg = if (k == 0) pose.legA else pose.legB
+            if (leg < 0 || leg >= DockFidgetSpec.LEG_COUNT) continue
+            val side = if (leg < 4) -1f else 1f
+            val idx = leg % 4
+            val thetaDeg = FIDGET_LEG_ANGLES[idx]
+            val th = Math.toRadians(thetaDeg.toDouble()).toFloat()
+            val dx = inX * cos(th) + tanX * side * sin(th)
+            val dy = inY * cos(th) + tanY * side * sin(th)
+            // 길이 방향에 수직인 벡터(꼼지락 휨)
+            val px = -dy
+            val py = dx
+            val ext = pose.extend * (if (k == 0) 1f else 0.82f)
+            val wob = sin(6.2831853f * DockFidgetSpec.WIGGLE_HZ * pose.progress + leg * 0.9f)
+            val rootR = r * (DockFidgetSpec.EXTEND_BASE_FRAC - 0.06f)
+            val tipR = r * (DockFidgetSpec.EXTEND_BASE_FRAC + 0.12f + DockFidgetSpec.EXTEND_MAX_FRAC * ext)
+            val bend = side * r * (0.06f + 0.06f * wob)
+            val rx = centerX + dx * rootR
+            val ry = centerY + dy * rootR
+            val tx = centerX + dx * tipR + px * bend
+            val ty = centerY + dy * tipR + py * bend
+            val mx = centerX + dx * ((rootR + tipR) * 0.52f) + px * bend * 0.35f
+            val my = centerY + dy * ((rootR + tipR) * 0.52f) + py * bend * 0.35f
+            fidgetPath.reset()
+            fidgetPath.moveTo(rx, ry)
+            fidgetPath.quadTo(mx, my, tx, ty)
+            // 어두운 받침 → 딥 테마 바디 → 관절(쨍한 포인트) → 작은 순백 반짝이
+            fidgetOutlinePaint.strokeWidth = dp(3.8f)
+            fidgetOutlinePaint.color = withAlpha(FIDGET_OUTLINE, outlineA)
+            canvas.drawPath(fidgetPath, fidgetOutlinePaint)
+            fidgetLegPaint.strokeWidth = dp(2.4f)
+            fidgetLegPaint.color = withAlpha(colors.bodyArgb, bodyA)
+            canvas.drawPath(fidgetPath, fidgetLegPaint)
+            // 관절 포인트 — 가장자리 밖으로 나온 부분(내민 만큼)에 보인다
+            val jointR = r * (DockFidgetSpec.EXTEND_BASE_FRAC + 0.12f + DockFidgetSpec.EXTEND_MAX_FRAC * ext * 0.86f)
+            val jx = centerX + dx * jointR + px * bend * 0.8f
+            val jy = centerY + dy * jointR + py * bend * 0.8f
+            fidgetJointPaint.color = withAlpha(colors.accentArgb, bodyA)
+            canvas.drawCircle(jx, jy, dp(1.7f), fidgetJointPaint)
+            // 끝 반짝이 — 순백
+            fidgetJointPaint.color = withAlpha(0xFFFFFFFF.toInt(), (alpha * 0.9f * 255f).roundToInt().coerceIn(0, 255))
+            canvas.drawCircle(tx, ty, dp(1.0f), fidgetJointPaint)
+        }
+    }
+
+    /**
      * v1.5.3: `톡!` 끊긴 뒤 벽 쪽에 뾰족하게 남은 잔여 꼭지(테일) — 스프링/감쇠 진동으로 벽 속으로 빨려 들어간다.
      *  로컬 프레임(벽 = x 0, 안쪽 = +x, 중심선 = y 0)으로 뾰족한 물방울 꼬리를 그린 뒤 4방향 벽으로 회전·반전한다.
      */
@@ -864,7 +1062,8 @@ class BubbleMetaballView(context: Context) : View(context) {
      * 아장아장 걷기 포즈(틸트·스쿼시/스트레치·바운스·호흡 맥동).
      */
     private fun drawSpider(canvas: Canvas, r: Float, morph: Float, alpha: Float) {
-        val bmp = spiderBitmapFor(spiderSkin) ?: return
+        // v1.5.4: 타란툴라 = 테마 컬러 하나로 실시간 합성한 하이브리드 비트맵(바디·포인트·순백/눈/외곽선 3단)
+        val bmp = spiderBitmapFor(accentColor) ?: return
         val m = morph.coerceIn(0f, 1f)
         // v1.5.3: 스케일은 서비스가 뽑힘(0.55→0.92)·팝인(0.88→1.12→1.0)을 계산해 넘긴다
         val size = r * SpiderWebGeometry.SPIDER_SIZE_FACTOR * spiderScaleFactor
@@ -1182,5 +1381,9 @@ class BubbleMetaballView(context: Context) : View(context) {
         const val FLY_FLAP_HZ = 9f
         /** 반딧불 후광 맥동 주파수(Hz). */
         const val FIREFLY_PULSE_HZ = 2.1f
+        /** v1.5.4: 꼼지락 다리 끝이 나오는 각도(벽 반대쪽 원호 기준 ±26~75°) — leg 0..3 / 4..7. */
+        val FIDGET_LEG_ANGLES = floatArrayOf(26f, 44f, 62f, 76f)
+        /** v1.5.4: 꼼지락 다리 받침 외곽선 색(짙은 먹청록). */
+        const val FIDGET_OUTLINE = 0xFF0A1A1F.toInt()
     }
 }

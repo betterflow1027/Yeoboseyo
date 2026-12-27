@@ -40,11 +40,11 @@ class V140SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is bumped to 1 point 5 point 3 with version code 11`() {
-        // v1.5.3: 버전 고정 단언은 여기서 갱신한다(11/1.5.3)
+    fun `version is bumped to 1 point 5 point 4 with version code 12`() {
+        // v1.5.4: 버전 고정 단언은 여기서 갱신한다(12/1.5.4)
         val g = gradle
-        assertTrue(g.contains("versionCode = 11"))
-        assertTrue(g.contains("versionName = \"1.5.3\""))
+        assertTrue(g.contains("versionCode = 12"))
+        assertTrue(g.contains("versionName = \"1.5.4\""))
     }
 
     // ── 1) 풀 🕸 웹: 선명한 0.96 알파 · 360° 12가닥 · 8겹 · 화면 끝까지 ──
@@ -236,7 +236,7 @@ class V140SourceContractTest {
         assertTrue(r.contains("p.saveSpiderHighScore(next)"))
         // 기존 설정 인코딩은 하위 호환 (v1.5.0: 15필드)
         val a = codeOnly(appTarget)
-        assertTrue(a.contains("const val FIELD_COUNT = 15"))
+        assertTrue(a.contains("const val FIELD_COUNT = 16"))
         assertFalse("SettingsCodec 에 최고 기록 필드를 얹지 않는다", a.contains("spiderHighScore"))
         val uiCode = codeOnly(ui)
         val settingsTab = uiCode.substring(uiCode.indexOf("private fun SettingsTab("), uiCode.indexOf("private fun ColorPickerModal("))

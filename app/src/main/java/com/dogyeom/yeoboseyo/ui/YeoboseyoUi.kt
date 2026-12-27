@@ -100,6 +100,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.dogyeom.yeoboseyo.R
 import com.dogyeom.yeoboseyo.core.AppSettings
 import com.dogyeom.yeoboseyo.core.AppTarget
+import com.dogyeom.yeoboseyo.core.AutoInputOps
 import com.dogyeom.yeoboseyo.core.ColorHistoryOps
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.ColorPickerOps
@@ -109,12 +110,12 @@ import com.dogyeom.yeoboseyo.core.MruOps
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
-import com.dogyeom.yeoboseyo.core.SpiderSkin
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppRepository
 import com.dogyeom.yeoboseyo.overlay.AppInfoLoader
 import com.dogyeom.yeoboseyo.overlay.FloatingBubbleService
 import com.dogyeom.yeoboseyo.overlay.ShareHelper
+import com.dogyeom.yeoboseyo.overlay.YeoboseyoAccessibilityService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,6 +146,10 @@ fun YeoboseyoScreen(
     }
     val running = remember(tick) { FloatingBubbleService.isRunning }
     val bubbleOn = running || settings.bubbleEnabled
+    // v1.5.4: 접근성 서비스 허용 상태 — 설정 화면에서 돌아오면 tick 이 올라가 다시 읽는다
+    val accessibilityOn = remember(tick) {
+        YeoboseyoAccessibilityService.isEnabledInSettings(context) || YeoboseyoAccessibilityService.isActive()
+    }
 
     var tab by remember { mutableIntStateOf(0) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -300,6 +305,7 @@ fun YeoboseyoScreen(
                     SettingsTab(
                         settings = settings,
                         recent = recent,
+                        accessibilityOn = accessibilityOn,
                         onOpenColorPicker = { showColorPicker = true },
                         modifier = Modifier
                             .weight(1f)
@@ -480,6 +486,7 @@ private fun SegmentTab(
 private fun SettingsTab(
     settings: AppSettings,
     recent: List<AppTarget>,
+    accessibilityOn: Boolean,
     onOpenColorPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -575,6 +582,76 @@ private fun SettingsTab(
 
         Spacer(Modifier.height(10.dp))
 
+        // ── v1.5.4: 선택된 입력창에 바로 넣기 (접근성 서비스 · ON/OFF 토글) ──
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                AutoInputOps.SETTING_TITLE,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = YeoColors.TextMain
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            // 현재 상태 배지 — 허용됨(테마 포인트) / 권한 필요(앰버)
+                            Text(
+                                if (accessibilityOn) AutoInputOps.STATUS_GRANTED else AutoInputOps.STATUS_NEEDED,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (accessibilityOn) accent.ink else YeoColors.Amber,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (accessibilityOn) accent.soft else YeoColors.AmberSoft)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            AutoInputOps.SETTING_GUIDE,
+                            fontSize = 12.sp,
+                            color = YeoColors.TextDim,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.autoPasteFocusedInput,
+                        onCheckedChange = { on ->
+                            AppRepository.updateSettings(context) { it.copy(autoPasteFocusedInput = on) }
+                            // 켜는데 권한이 아직 꺼져 있으면 접근성 설정 화면을 바로 열어 준다
+                            if (on && !accessibilityOn) {
+                                YeoboseyoAccessibilityService.openAccessibilitySettings(context)
+                            }
+                        },
+                        colors = accentSwitchColors()
+                    )
+                }
+                if (!accessibilityOn) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        AutoInputOps.PERMISSION_BUTTON_LABEL,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent.onBase,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.base)
+                            .clickable { YeoboseyoAccessibilityService.openAccessibilitySettings(context) }
+                            .padding(vertical = 11.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         // ── v1.2.0: 버블 5초 꾹 누르기 → 설정 화면 열기 ──
         SectionCard {
             Row(
@@ -617,7 +694,8 @@ private fun SettingsTab(
                         Text("드래그 거미 웹 변신", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "버블을 끌면 타란툴라로 변신해 거미줄을 타고 이동해요",
+                            // v1.5.4: 별도 스킨 선택 없이 테마 컬러 하나로 하이브리드 타란툴라가 실시간 변한다
+                            "버블을 끌면 테마 컬러로 물든 타란툴라로 변신해 거미줄을 타고 이동해요",
                             fontSize = 12.sp,
                             color = YeoColors.TextDim,
                             lineHeight = 17.sp
@@ -631,58 +709,6 @@ private fun SettingsTab(
                         },
                         colors = accentSwitchColors()
                     )
-                }
-                Spacer(Modifier.height(12.dp))
-                // ── v1.5.0: 귀여운 타란툴라 스킨 선택 칩 2개(작은 미리보기 썸네일 포함) ──
-                Text(
-                    "타란툴라 스킨",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = YeoColors.TextDim
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (skin in SpiderSkin.entries) {
-                        val selected = settings.spiderSkin == skin
-                        val previewId = when (skin) {
-                            SpiderSkin.REDKNEE -> R.drawable.ic_spider_redknee
-                            SpiderSkin.SAPPHIRE -> R.drawable.ic_spider_sapphire
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) accent.soft else YeoColors.SurfaceAlt)
-                                .border(
-                                    if (selected) 1.5.dp else 1.dp,
-                                    if (selected) accent.base else YeoColors.Outline,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable {
-                                    AppRepository.updateSettings(context) { it.copy(spiderSkin = skin) }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painter = painterResource(id = previewId),
-                                contentDescription = skin.label,
-                                modifier = Modifier.size(30.dp),
-                                contentScale = ContentScale.Fit
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                skin.label,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) accent.ink else YeoColors.TextMain,
-                                maxLines = 1
-                            )
-                        }
-                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 // ── v1.5.0: 혼자 산책 모드(멍때리기 펫) — 기본 OFF ──
@@ -918,8 +944,9 @@ private fun SettingsTab(
                         "3. 버블을 길게 누르면 다이얼이 먼저 떠요 — 길게 누르기: 고르고 바로 말하기(고른 곳으로 끝나자마자 전송)\n" +
                         "4. '${ShareRowOps.CLIPBOARD_LABEL}'는 복사, 최근 앱은 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
                         "5. 공유 UI 방식을 '${ShareUiMode.CAPSULE.label}'로 바꾸면 말이 끝난 뒤 화면 아래 칩 줄에서 골라요\n" +
-                        "6. 버블은 화면 가장자리에 쫀득하게 붙어 있어요 — 끌어당기면 물방울이 거미로 변신해 도킹했던 벽에서 거미줄이 퍼지고 점점 진해지며, 놓으면 가까운(또는 던진 쪽) 벽으로 찰랑이며 붙어 물방울로 돌아와요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요 (거미 변신은 위 '드래그 거미 웹 변신'에서 끌 수 있어요)\n" +
-                        "7. '듣고 있어요…' 중 버블을 한 번 더 누르면 인식을 마치고 다이얼이 바로 열려요 · 다이얼이 열린 상태에서 가운데 버블을 한 번 더 누르면 이 설정 화면이 바로 열려요 (버블을 떼지 않고 5초 동안 꾹 눌러도 열려요 · 위 토글에서 끌 수 있어요)",
+                        "6. 버블은 화면 가장자리에 쫀득하게 붙어 있어요 — 끌어당기면 테마 컬러로 물든 타란툴라로 변신해 도킹했던 벽에서 거미줄이 퍼지고 점점 진해지며, 놓으면 가까운(또는 던진 쪽) 벽으로 찰랑이며 붙어 물방울로 돌아와요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요 (거미 변신은 위 '드래그 거미 웹 변신'에서 끌 수 있어요)\n" +
+                        "7. '듣고 있어요…' 중 버블을 한 번 더 누르면 인식을 마치고 다이얼이 바로 열려요 · 다이얼이 열린 상태에서 가운데 버블을 한 번 더 누르면 이 설정 화면이 바로 열려요 (버블을 떼지 않고 5초 동안 꾹 눌러도 열려요 · 위 토글에서 끌 수 있어요)\n" +
+                        "8. 위 '${AutoInputOps.SETTING_TITLE}'을 켜고 접근성을 허용하면, 카톡·문자·검색창에 커서를 둔 채 말했을 때 받아쓴 글이 다이얼 없이 그 입력창에 바로 쏙 들어가요 (입력창이 없으면 다이얼로 열려요)",
                     fontSize = 12.sp,
                     color = accent.ink,
                     lineHeight = 19.sp

@@ -1,15 +1,64 @@
-# 여보세요 (Yeoboseyo) v1.5.3
+# 여보세요 (Yeoboseyo) v1.5.4
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.5.3` (`versionCode 11`)
+- 버전: `1.5.4` (`versionCode 12`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.5.4 변경 사항
+
+> 확정 스펙 4가지를 모두 반영했습니다 — ① 하이브리드 타란툴라 실시간 테마색 자동 연동(별도 스킨 선택 UI 제거) ·
+> ② 벽에 은은한 실크 2~3가닥이 걸린 물방울 도킹 · ③ 가끔 안에 숨어 있다 다리 끝이 꼼지락거리는 이스터에그 ·
+> ④ 접근성(AccessibilityService) 기반 '선택된 입력창 자동 입력'(ON/OFF 토글).
+
+### 1. 하이브리드 타란툴라 — 테마 컬러 하나로 실시간 합성 (`core/HybridTint.kt` 신규 · `drawable-nodpi/ic_tarantula_*.png` · `BubbleMetaballView.kt`)
+- 설정의 `레드니 / 사파이어 블루` 별도 스킨 선택 칩 UI를 **제거**하고, 위 `테마 컬러`(bubbleColor) 하나로 타란툴라가 물듭니다.
+- **3단 레이어 합성**(실시간 캐시 Bitmap — `bubbleColor` 가 바뀔 때만 1회 재생성, 512×512):
+  - ① **딥 테마 바디 & 다리** `ic_tarantula_base_mask.png` — `HybridColors.bodyArgb` 로 `PorterDuffColorFilter(SRC_IN)` 틴트(명암은 마스크 알파에 인코딩).
+  - ② **쨍한 테마 포인트(등 쉐브론 + 다리 관절링)** `ic_tarantula_accent_mask.png` — `HybridColors.accentArgb` 로 틴트.
+  - ③ **순백 줄무늬 · 유광 검은 눈 · 외곽선** `ic_tarantula_overlay.png` — 틴트 없이 맨 위에 그대로 합성.
+  - 마스크는 레퍼런스 시안(`tarantula-opt-c-hybrid.png`)에서 Python으로 분리(실루엣 커버리지 · 1px 소프트 가중치 · 2×2 다운샘플, 3장 픽셀 무손실 확인).
+- **색 변환 규칙**(`HybridTint`, 순수 Kotlin): 유채색은 색상 H 유지 — 바디 **S 0.45~0.60 · V 0.18~0.26**(딥 다크틸/딥 플럼/딥 옥스블러드/딥 에스프레소),
+  포인트 **S ≥ 0.72 · V ≥ 0.88**(밝은 원색). 무채색(절대 채도 < 0.12 — 차콜 `#1F2937` · 검정 · 흰색 · 회색)은
+  **기본 차콜 바디 `#1F2937` + 코랄 오렌지 포인트 `#FF7A4A`** 로 자동 폴백.
+- 기존 `SpiderGait` 6×6 `drawBitmapMesh` 8다리 교차 보행과 눈 방향(`atan2(vy, vx) − 90°`)은 그대로 적용됩니다.
+
+### 2. 벽에 은은한 실크 2~3가닥이 걸린 물방울 도킹 (`core/DockSilk.kt` 신규 · `BubbleMetaballView.drawDockSilk`)
+- 도킹 상태(`d = 0`, 좌·우·상·하 4방향)에서 물방울 위·아래(상·하는 좌·우) 어깨에서 벽 바깥쪽(y = ∓2.1~2.5R)으로
+  **실크 3가닥**(α 0.35 / 0.24 / 0.30 · 0.8~1.0dp 곡선 · 쨍한 테마 포인트 색)이 뻗어 고정된 느낌을 줍니다.
+- 로컬 도킹 프레임(벽 x=0 · +x 안쪽)의 베지어를 `drawTailRecoil` 과 같은 4방향 변환으로 그리고, 물방울 본체 **뒤**에 깔아 어깨에서 자연스럽게 이어집니다.
+
+### 3. 다리 끝이 꼼지락거리는 이스터에그 (`core/DockFidget.kt` 신규 · `BubbleMetaballView.drawDockFidget` · `FloatingBubbleService`)
+- 평소 도킹 상태에서 **6~10초 랜덤 대기 후 0.9초 동안** 다리 끝 **1~2개**(65% 확률로 두 개)가 물방울 가장자리 밖으로
+  살짝(최대 1.18R, 약 0.18R 내밀기) 꼼지락 내밀었다 쏙 들어갑니다 — 딥 테마 바디 + 어두운 받침 + 쨍한 관절 포인트 + 작은 순백 반짝이.
+- 대기 중에는 프레임 루프를 돌리지 않는 **저빈도 `postDelayed` 타이머**(대기 중 배터리 소모 없음). 탭·드래그·다이얼·산책·비행 순간 **즉시 중단**.
+- 포락선 `sin(πp)^0.62` 로 빠르게 내밀고 천천히 들어가며, 좌우 위상으로 꼼지락거립니다(결정론적 LCG — 단위 테스트 가능).
+
+### 4. 접근성 기반 '선택된 입력창에 바로 넣기' (`overlay/YeoboseyoAccessibilityService.kt` 신규 · `res/xml/accessibility_service_config.xml` · `core/AutoInput.kt` 신규)
+- `YeoboseyoAccessibilityService : AccessibilityService()` + `accessibility_service_config.xml`(`canRetrieveWindowContent="true"`, `typeViewFocused|typeViewTextSelectionChanged|typeWindowStateChanged`, `feedbackGeneric`) + 매니페스트 `BIND_ACCESSIBILITY_SERVICE` 등록.
+- **동작**: STT 가 끝난 순간 `autoPasteFocusedInput == true` && 접근성 서비스 활성 && 편집 가능한 포커스 입력창(`isEditable`)이 있으면
+  1) 듣기 캡슐을 먼저 접어 원래 앱으로 포커스를 돌려주고(70ms),
+  2) 기존 텍스트와 커서/선택 영역을 존중해 받아쓴 글을 끼워 넣습니다(`AutoInputOps.composeInsert` → `ACTION_SET_TEXT`, 실패 시 클립보드 + `ACTION_PASTE` 폴백, 커서를 넣은 글자 뒤로 이동),
+  3) 짧은 완료 햅틱 + 토스트 대신 **비포커스 확인 캡슐 "입력창에 넣었어요 ✓"**(1.1초, `FLAG_NOT_FOCUSABLE|FLAG_NOT_TOUCHABLE`) 후 즉시 대기 복귀.
+  입력창이 없거나 권한이 꺼져 있으면 **기존처럼 부채꼴 다이얼**로 안전하게 넘어갑니다.
+- **설정 화면 UI**: `선택된 입력창에 바로 넣기` ON/OFF 스위치 + 상태 배지(`허용됨` / `권한 필요`) + 한 줄 안내
+  *"카톡·문자·검색창에 커서가 있을 때 말하면 바로 쏙! 들어가요."* + 권한이 꺼져 있을 때 **`접근성 허용하러 가기`** 버튼(`Settings.ACTION_ACCESSIBILITY_SETTINGS`). 스위치를 켤 때 권한이 없으면 설정 화면을 바로 엽니다.
+- `AppSettings.autoPasteFocusedInput: Boolean = true` · `SettingsCodec` **16필드**(16번째 자리 — 기존 7~15필드 저장값은 기본 ON 으로 안전 복원, `spiderSkin` 자리는 저장 호환을 위해 유지).
+- 접근성 이벤트는 포커스·선택·창 상태 알림만 받고 `onAccessibilityEvent` 에서 내용을 읽거나 저장하지 않습니다.
+
+### 5. 검증
+- 4컷+ 미리보기: `/workspace/tmp/yeoboseyo-v154-preview.png` — ① 하이브리드 타란툴라 5색(차콜 폴백·민트·핑크·레드·옐로우 — 앱에 포함된 3단 마스크를 실제 합성 규칙으로 그린 결과) ② 실크 3가닥 + 다리 끝 꼼지락(LEFT·TOP 도킹 + 확대 컷).
+- 단위 테스트 **307건 전부 통과** (v1.5.3 291건 중 버전·필드 수·스킨 칩 등 의도적으로 바뀐 단언만 갱신 + 신규 `V154Test` 16건: 무채색 차콜 폴백 · 민트/핑크/레드/옐로우 딥 바디/원색 포인트 · 어두운/파스텔 색 · 실크 3가닥 기하 · 꼼지락 상태 머신(6~10초·0.9초·1~2개·즉시 취소) · SettingsCodec 16필드 하위 호환 · 접근성 매니페스트/설정/삽입 로직 계약 · 텍스트 삽입 위치 합성 · 마스크 에셋 512×512 RGBA · 뷰/서비스/UI 소스 계약 · 버전)
+- `lintRelease` **오류 0건** (경고 16건 — 기존 범주 + 미사용 스킨 drawable 3건, 릴리스에서 shrinkResources 로 제외됨)
+- 버전 `1.5.4` (`versionCode 12`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`)
+- APK: `Yeoboseyo-v1.5.4.apk` — **1,425,143 bytes**, SHA-256 `b5349e3af5646046585c1c3ac97e84ad8b8145f0d2329c63c8bbeebab1bfaec4` (미사용 스킨 PNG 2장이 shrinkResources 로 빠져 1.69MB → 1.42MB)
+- 한계: 에뮬레이터 미보유로 **실기기 미검증**. 접근성 자동 입력은 기기에서 `설정 → 접근성 → 여보세요 입력창 자동 입력`을 직접 켠 뒤 카톡·문자·검색창에서 확인해야 합니다(접근성 API는 실제 기기/앱별 동작 검증 필요).
 
 ## v1.5.3 변경 사항
 
@@ -430,7 +479,11 @@ app/src/main/java/com/dogyeom/yeoboseyo/
 │  │                      · HistoryOps/Codec · BubbleGeometry · SharePlanner · ShareRowOps · ClipboardAction · RecognizerText
 │  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색·iconOnAccent #E8EAEE/자동 대비) · ColorHistoryOps · ShareUiMode
 │  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·4방향 좌우/상하 반전·경계 클램핑·7개+ 2단·hitTest·minChipGapDp·selectionBadgeCenter·closeBadgeCenter·roamBadgeCenter)
-│  ├─ SpiderSkin.kt       v1.5.0 타란툴라 스킨 2종 — REDKNEE(레드니, 기본) · SAPPHIRE(사파이어 블루) · fromKey
+│  ├─ SpiderSkin.kt       v1.5.0 타란툴라 스킨 2종(저장 호환용 — v1.5.4 부터 화면은 테마 컬러 자동 합성) — REDKNEE · SAPPHIRE · fromKey
+│  ├─ HybridTint.kt       v1.5.4 하이브리드 타란툴라 색 계산(순수) — HybridColors · HybridTintSpec(CHROMA_MIN 0.12 · BODY S 0.45~0.60 / V 0.18~0.26 · ACCENT S≥0.72 / V≥0.88 · 폴백 #1F2937+#FF7A4A) · HybridTint(colorsForHex/Argb/Rgb · isAchromatic)
+│  ├─ DockSilk.kt         v1.5.4 도킹 물방울 실크 3가닥 기하(순수) — DockSilkStrand · DockSilkSpec(α 0.22~0.35 · 0.8~1.0dp) · DockSilk.localPoints
+│  ├─ DockFidget.kt       v1.5.4 다리 끝 꼼지락 상태 머신(순수) — FidgetPose · DockFidgetSpec(6~10초 · 0.9초 · 다리 8개 · 1~2개) · DockFidget(scheduleNext·beginPeek·update·cancel)
+│  ├─ AutoInput.kt        v1.5.4 자동 입력 순수 로직 — TextInsertPlan · AutoInputOps(composeInsert · canAutoInsert · 문구 계약) 
 │  ├─ SpiderGait.kt       v1.5.0 아장아장 걷기(순수) — SpiderGaitSpec(22dp 보행 · 스쿼시 ±6.5%/∓5.5% · 틸트 10° · 바운스 1.6dp · 호흡 1.5Hz · 발자국 0.35초/3개) · SpiderGait(advancePhase·energy·scaleX/Y·tiltDeg·bobDp·breathScale·footprintAlpha·pose) · FootprintTrail
 │  ├─ SpiderRoamController.kt v1.5.0 혼자 산책 모드(순수) — RoamPrey · RoamPhase(WALKING/EATING/RESTING) · RoamBoard · SpiderRoamSpec(먹잇감 3~4 · 45~65dp/s · 휴식 1.2~2.5초 · 웹 α 0.50 · 안전 36/100/96dp) · SpiderRoamController(start·update·pause·resume·stop·spawn)
 │  ├─ DockEdgeGeometry.kt v1.5.0 4방향 도킹 + 던지기 궤적(순수) — DockEdge(LEFT/RIGHT/TOP/BOTTOM) · DockBounds · DockLanding · RayHit · DockEdgeGeometry(bounds·nearestEdge·rayHit·predictLanding·flightDuration·easeOutCubic·flightProgress·flightX/Y·wallContact) — FLING_THRESHOLD_DP_S 420
@@ -441,7 +494,7 @@ app/src/main/java/com/dogyeom/yeoboseyo/
 │  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
 │  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
 ├─ data/                  AppPrefs(SharedPreferences — spiderHighScore · v1.5.0 dockEdge 키 추가) · AppRepository(Compose 상태 + 즉시 저장 — spiderHighScore·recordSpiderScore·dockEdge·recordDockEdge)
-├─ overlay/               FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·v1.5.0 4방향 도킹·직선 ease-out 비행·혼자 산책 모드·알림 토글·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 4방향 도킹 회전 프레임 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지 + 스킨 2종·걷기·발자국) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소 + 산책 미니 버튼) · WaveformView · AppInfoLoader
+├─ overlay/               YeoboseyoAccessibilityService(v1.5.4 접근성 자동 입력 — ACTION_SET_TEXT/ACTION_PASTE · findFocus FOCUS_INPUT · 앱별 설정 상태) · FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·v1.5.0 4방향 도킹·직선 ease-out 비행·혼자 산책 모드·알림 토글·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 4방향 도킹 회전 프레임 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지 + 스킨 2종·걷기·발자국) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소 + 산책 미니 버튼) · WaveformView · AppInfoLoader
 │                         ShareHelper · ChooserResultReceiver · NotificationHelper(v1.5.0 산책 켜기/끄기 액션)
 ├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커 + 스킨 선택 칩·산책 스위치)
 ├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
@@ -453,6 +506,10 @@ app/src/main/res/
 ├─ drawable/ic_dial_others.xml           다이얼 '기타' 점 아이콘
 ├─ drawable-nodpi/ic_spider_redknee.png  v1.5.0 레드니 타란툴라(512×512 RGBA, 기본 스킨)
 ├─ drawable-nodpi/ic_spider_sapphire.png v1.5.0 사파이어 블루 타란툴라(512×512 RGBA)
+├─ drawable-nodpi/ic_tarantula_base_mask.png   v1.5.4 하이브리드 ① 딥 테마 바디·다리 마스크(512×512 RGBA, 흰색 RGB + 명암 알파, SRC_IN 틴트)
+├─ drawable-nodpi/ic_tarantula_accent_mask.png v1.5.4 하이브리드 ② 쨍한 포인트(등 쉐브론·관절링) 마스크(512×512 RGBA)
+├─ drawable-nodpi/ic_tarantula_overlay.png     v1.5.4 하이브리드 ③ 순백 줄무늬·유광 검은 눈·외곽선 오버레이(512×512 RGBA, 무틴트)
+├─ xml/accessibility_service_config.xml       v1.5.4 접근성 서비스 설정(canRetrieveWindowContent · typeViewFocused/SelectionChanged/WindowStateChanged · feedbackGeneric)
 ├─ drawable-nodpi/ic_bubble_spider.png   v1.3.0 거미 에셋(호환용으로 유지·현재 미사용)
 └─ values/colors.xml                     bg #F5F6F8 · icon_bg #1F2937
 ```

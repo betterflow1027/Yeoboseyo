@@ -14,7 +14,7 @@ class SettingsV130CodecTest {
     @Test
     fun `spider drag toggle is on by default and codec has 13 fields`() {
         assertTrue(AppSettings().spiderDragEnabled)
-        assertEquals(15, SettingsCodec.FIELD_COUNT)
+        assertEquals(16, SettingsCodec.FIELD_COUNT)
     }
 
     @Test
