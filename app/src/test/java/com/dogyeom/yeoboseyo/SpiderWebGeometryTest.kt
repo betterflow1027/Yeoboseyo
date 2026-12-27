@@ -51,8 +51,10 @@ class SpiderWebGeometryTest {
     }
 
     @Test
-    fun `web alpha rises from 0 to max between 0 point 42 and 0 point 55`() {
-        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA in 0.42f..0.55f)
+    fun `web alpha rises from 0 to max between 0 point 80 and 0 point 85`() {
+        // v1.4.0: 투명도 낮춤 — 최대 알파 0.85 (요구 범위 0.80~0.85, 0.75 이상)
+        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA >= 0.75f)
+        assertTrue(SpiderWebGeometry.WEB_MAX_ALPHA in 0.80f..0.85f)
         assertEquals(0f, SpiderWebGeometry.webAlpha(0f), 1e-6f)
         assertEquals(SpiderWebGeometry.WEB_MAX_ALPHA, SpiderWebGeometry.webAlpha(1f), 1e-6f)
         assertEquals(SpiderWebGeometry.WEB_MAX_ALPHA * 0.3f, SpiderWebGeometry.webAlpha(0.3f), 1e-5f)
@@ -156,34 +158,42 @@ class SpiderWebGeometryTest {
     // ── 웹 배치 ───────────────────────────────────────────
 
     @Test
-    fun `web has 9 radial strands spread symmetrically into the screen`() {
-        assertTrue(SpiderWebGeometry.RADIAL_COUNT in 7..9)
-        assertEquals(9, SpiderWebGeometry.RADIAL_COUNT)
-        val left = SpiderWebGeometry.radialAngles(0f)
-        assertEquals(SpiderWebGeometry.RADIAL_COUNT, left.size)
-        assertEquals(-SpiderWebGeometry.SPREAD_DEG, left.first(), 1e-4f)
-        assertEquals(SpiderWebGeometry.SPREAD_DEG, left.last(), 1e-4f)
-        // 중앙 가닥은 화면 안쪽(0°) 방향
-        assertEquals(0f, left[left.size / 2], 1e-4f)
-        // 균등 간격
-        val gap = left[1] - left[0]
-        for (i in 1 until left.size - 1) {
-            assertEquals(gap, left[i + 1] - left[i], 1e-3f)
+    fun `web has 12 radial strands evenly spread over the full 360 degrees`() {
+        assertTrue(SpiderWebGeometry.RADIAL_COUNT in 10..12)
+        assertEquals(12, SpiderWebGeometry.RADIAL_COUNT)
+        val angles = SpiderWebGeometry.radialAngles360()
+        assertEquals(SpiderWebGeometry.RADIAL_COUNT, angles.size)
+        // 360° 균등 분배 — 이웃 간격이 모두 같고 합이 360°
+        val gap = angles[1] - angles[0]
+        assertEquals(30f, gap, 1e-4f)
+        for (i in 0 until angles.size - 1) {
+            assertEquals(gap, angles[i + 1] - angles[i], 1e-3f)
         }
-        // 오른쪽 벽은 180° 를 중심으로 반대쪽(왼쪽)으로 펼쳐진다
-        val right = SpiderWebGeometry.radialAngles(180f)
-        assertEquals(180f - SpiderWebGeometry.SPREAD_DEG, right.first(), 1e-4f)
-        assertEquals(180f + SpiderWebGeometry.SPREAD_DEG, right.last(), 1e-4f)
-        for (a in right) assertTrue(a in 90f..270f)
+        assertEquals(360f, angles.last() - angles.first() + gap, 1e-3f)
+        // v1.4.0: 반쪽 부채꼴이 아니라 사방(수평·수직 포함)으로 뻗는다
+        for (cardinal in floatArrayOf(0f, 90f, 180f, 270f)) {
+            assertTrue("$cardinal° 가닥이 있다", angles.any { abs((it - cardinal + 720f) % 360f) < 1e-3f })
+        }
+        // 시작 각도를 바꾸면 전체가 회전한다
+        val rotated = SpiderWebGeometry.radialAngles360(15f)
+        assertEquals(15f, rotated.first(), 1e-4f)
+        assertEquals(345f, rotated.last(), 1e-4f)
+        // 범위 밖의 가시성: 12가닥이면 반대 방향(-180 차이) 쌍이 6개 생긴다
+        var oppositePairs = 0
+        for (a in angles) {
+            if (angles.any { abs(abs(a - it) - 180f) < 1e-3f }) oppositePairs++
+        }
+        assertEquals(12, oppositePairs)
     }
 
     @Test
-    fun `web has 5 concave rings that grow monotonically from center to rim`() {
-        assertTrue(SpiderWebGeometry.RING_COUNT in 4..6)
+    fun `web has 8 concave rings that grow monotonically from center to rim`() {
+        assertTrue(SpiderWebGeometry.RING_COUNT in 7..9)
+        assertEquals(8, SpiderWebGeometry.RING_COUNT)
         val rings = SpiderWebGeometry.ringFractions()
         assertEquals(SpiderWebGeometry.RING_COUNT, rings.size)
         assertTrue(rings.first() in 0.10f..0.30f)
-        assertTrue(rings.last() >= 0.90f && rings.last() <= 1f)
+        assertTrue(rings.last() >= 0.95f && rings.last() <= 1f)
         for (i in 0 until rings.size - 1) {
             assertTrue("링 반지름은 중심 → 바깥으로 증가", rings[i + 1] > rings[i])
         }
@@ -193,6 +203,102 @@ class SpiderWebGeometryTest {
         val three = SpiderWebGeometry.ringFractions(3)
         assertEquals(3, three.size)
         assertTrue(three[0] < three[1] && three[1] < three[2])
+    }
+
+    // ── v1.4.0 풀 🕸 웹: 중심 편향 · 화면 끝까지 덮는 반지름 ──
+
+    @Test
+    fun `full web center is biased from the dock anchor toward the screen center`() {
+        val w = 1080f
+        val h = 2400f
+        // 오른쪽 벽 앵커(1080, 1200) → 화면 중앙 쪽(왼쪽)으로 CENTER_BIAS 만큼 당긴다
+        val c = SpiderWebGeometry.webCenter(1080f, 1200f, w, h)
+        assertEquals(w * 0.5f + (w - w * 0.5f) * (1f - SpiderWebGeometry.CENTER_BIAS), c[0], 1e-2f)
+        assertEquals(1200f, c[1], 1e-2f)
+        assertTrue("앵커보다 화면 중앙에 가깝다", abs(c[0] - w * 0.5f) < abs(1080f - w * 0.5f))
+        // 화면 중앙 앵커는 그대로 중앙
+        val mid = SpiderWebGeometry.webCenter(w * 0.5f, h * 0.5f, w, h)
+        assertEquals(w * 0.5f, mid[0], 1e-2f)
+        assertEquals(h * 0.5f, mid[1], 1e-2f)
+        assertTrue(SpiderWebGeometry.CENTER_BIAS in 0.15f..0.5f)
+    }
+
+    @Test
+    fun `cover radius reaches every screen corner and never exceeds the screen diagonal`() {
+        val w = 1080f
+        val h = 2400f
+        val diag = hypot(w.toDouble(), h.toDouble()).toFloat()
+        // 중심이 모서리에 있으면 coverR == hypot(screenW, screenH)
+        assertEquals(diag, SpiderWebGeometry.coverRadius(0f, 0f, w, h), 1e-2f)
+        assertEquals(diag, SpiderWebGeometry.coverRadius(w, h, w, h), 1e-2f)
+        // 화면 중앙이면 가장 먼 모서리 = 대각선의 절반
+        val center = SpiderWebGeometry.coverRadius(w * 0.5f, h * 0.5f, w, h)
+        assertEquals(diag * 0.5f, center, 1e-2f)
+        // 임의의 점: 네 모서리 중 가장 먼 거리와 정확히 같고, 대각선 이하
+        val cx = 702f
+        val cy = 930f
+        val corners = floatArrayOf(
+            hypot(cx.toDouble(), cy.toDouble()).toFloat(),
+            hypot((w - cx).toDouble(), cy.toDouble()).toFloat(),
+            hypot(cx.toDouble(), (h - cy).toDouble()).toFloat(),
+            hypot((w - cx).toDouble(), (h - cy).toDouble()).toFloat()
+        )
+        val cover = SpiderWebGeometry.coverRadius(cx, cy, w, h)
+        assertEquals(corners.max(), cover, 1e-2f)
+        assertTrue(cover <= diag + 1e-2f)
+        // coverR 이면 모든 모서리가 웹 반지름 안에 들어온다
+        for (corner in corners) assertTrue(corner <= cover + 1e-2f)
+    }
+
+    @Test
+    fun `web radius grows from 0 point 55 of cover radius to the full cover radius`() {
+        val cover = 1500f
+        assertEquals(0.55f, SpiderWebGeometry.WEB_START_RADIUS, 1e-4f)
+        assertEquals(cover * 0.55f, SpiderWebGeometry.webRadiusAt(0f, cover), 1e-3f)
+        assertEquals(cover, SpiderWebGeometry.webRadiusAt(1f, cover), 1e-3f)
+        var prev = -1f
+        for (i in 0..20) {
+            val r = SpiderWebGeometry.webRadiusAt(i / 20f, cover)
+            assertTrue(r >= prev)
+            prev = r
+        }
+        // 범위 밖은 클램프
+        assertEquals(cover * 0.55f, SpiderWebGeometry.webRadiusAt(-3f, cover), 1e-3f)
+        assertEquals(cover, SpiderWebGeometry.webRadiusAt(9f, cover), 1e-3f)
+    }
+
+    @Test
+    fun `intersection points sit on the strands and rings of the web`() {
+        val cx = 500f
+        val cy = 900f
+        val webR = 1200f
+        // 링 비율 1.0 × 0° 가닥 = 중심에서 오른쪽으로 webR
+        val p0 = SpiderWebGeometry.intersection(cx, cy, webR, 0f, 1f)
+        assertEquals(cx + webR, p0.x, 1e-2f)
+        assertEquals(cy, p0.y, 1e-2f)
+        // 90° 가닥은 아래쪽(+y), 반지름은 webR × 링 비율
+        val p1 = SpiderWebGeometry.intersection(cx, cy, webR, 90f, 0.5f)
+        assertEquals(cx, p1.x, 1e-2f)
+        assertEquals(cy + webR * 0.5f, p1.y, 1e-2f)
+        // 링 비율 × webR 이 정확히 중심에서의 거리
+        for (a in SpiderWebGeometry.radialAngles360()) {
+            for (f in SpiderWebGeometry.ringFractions()) {
+                val p = SpiderWebGeometry.intersection(cx, cy, webR, a, f)
+                assertEquals(webR * f, hypot((p.x - cx).toDouble(), (p.y - cy).toDouble()).toFloat(), 1e-1f)
+            }
+        }
+    }
+
+    @Test
+    fun `silk line is visible only while flying to the wall after release`() {
+        // 드래그 중에는 꼬리 실크 없음
+        assertFalse(SpiderWebGeometry.silkVisible(dragging = true, inFlight = false, landed = false))
+        // 손을 떼고 날아가는 동안에만
+        assertTrue(SpiderWebGeometry.silkVisible(dragging = false, inFlight = true, landed = false))
+        // 착지하면 사라진다
+        assertFalse(SpiderWebGeometry.silkVisible(dragging = false, inFlight = true, landed = true))
+        assertFalse(SpiderWebGeometry.silkVisible(dragging = false, inFlight = false, landed = true))
+        assertFalse(SpiderWebGeometry.silkVisible(dragging = false, inFlight = false, landed = false))
     }
 
     // ── 장력 곡선 ─────────────────────────────────────────
@@ -241,7 +347,6 @@ class SpiderWebGeometryTest {
 
     @Test
     fun `web radius and spider pivot constants are sane`() {
-        assertTrue(SpiderWebGeometry.WEB_RADIUS_HEIGHT_FACTOR in 0.45f..0.75f)
         assertTrue(SpiderWebGeometry.SPIDER_SIZE_FACTOR in 2.0f..3.2f)
         assertEquals(0.5f, SpiderWebGeometry.SPIDER_PIVOT_X, 1e-6f)
         assertTrue(SpiderWebGeometry.SPIDER_PIVOT_Y in 0.45f..0.7f)

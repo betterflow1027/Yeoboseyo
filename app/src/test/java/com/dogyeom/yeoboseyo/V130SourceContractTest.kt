@@ -42,10 +42,12 @@ class V130SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is 1 point 3 point 0 with version code 7`() {
+    fun `version is bumped past 1 point 3 point 0`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 7"))
-        assertTrue(g.contains("versionName = \"1.3.0\""))
+        val code = Regex("versionCode\\s*=\\s*(\\d+)").find(g)?.groupValues?.get(1)?.toIntOrNull()
+        val name = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(g)?.groupValues?.get(1)
+        assertTrue("versionCode 는 7 보다 커야 한다", code != null && code > 7)
+        assertTrue("versionName 이 1.3.0 에서 올라가야 한다", name != null && name != "1.3.0")
     }
 
     @Test
@@ -134,23 +136,25 @@ class V130SourceContractTest {
     fun `web uses radial strands concave rings quadratic tension and silk line`() {
         val code = codeOnly(view)
         val drawWeb = code.substring(code.indexOf("private fun drawWeb("), code.indexOf("private fun drawHoldRing("))
-        // 방사선 9가닥(7~9) + 오목한 나선 5겹(4~6)
-        assertTrue(drawWeb.contains("SpiderWebGeometry.radialAngles(inward)"))
+        // v1.4.0: 360° 균등 방사선 12가닥 + 오목한 나선 8겹 — 화면 끝까지 풀 🕸
+        assertTrue(drawWeb.contains("SpiderWebGeometry.radialAngles360()"))
         assertTrue(drawWeb.contains("SpiderWebGeometry.ringFractions()"))
-        assertTrue(drawWeb.contains("SpiderWebGeometry.tensionControl(cx, cy, bx, by, centerX, centerY, r)"))
+        assertTrue(drawWeb.contains("SpiderWebGeometry.webCenter(webAnchorX, webAnchorY, w, h)"))
+        assertTrue(drawWeb.contains("SpiderWebGeometry.coverRadius(cx, cy, w, h)"))
+        assertTrue(drawWeb.contains("SpiderWebGeometry.webRadiusAt(p, coverR)"))
+        assertTrue(drawWeb.contains("SpiderWebGeometry.tensionControl(cx, cy, pt.x, pt.y, sx, sy, r)"))
         assertTrue("방사선 장력 quadratic", drawWeb.contains("webPath.quadTo(ctrlX[i], ctrlY[i], ex[i], ey[i])"))
         assertTrue("오목한 나선 quadratic", drawWeb.contains("webPath.quadTo("))
         assertTrue(drawWeb.contains("SpiderWebGeometry.RING_SAG"))
-        assertTrue(drawWeb.contains("WEB_START_RADIUS + (1f - WEB_START_RADIUS) * p"))
-        assertTrue(drawWeb.contains("WEB_RADIUS_HEIGHT_FACTOR"))
-        // 선 두께 1dp~1.5dp 범위
-        assertTrue(code.contains("const val WEB_STROKE_DP = 1.2f"))
-        assertTrue(code.contains("const val SILK_STROKE_DP = 1.3f"))
-        // 실크 라인: 앵커 → 거미, 살짝 처지는 quadratic
+        // v1.4.0: 선 두께 1.5~1.8dp + 어두운 받침(그림자) 이중 톤
+        assertTrue(code.contains("const val WEB_STROKE_DP = 1.6f"))
+        assertTrue(code.contains("const val WEB_SHADOW_EXTRA_DP = 1.0f"))
+        assertTrue(code.contains("const val SILK_STROKE_DP = 1.4f"))
+        // v1.4.0 실크 라인: 날아가는 동안에만 — 앵커 → 거미 팽팽한 직선
         val silk = code.substring(code.indexOf("private fun drawSilk("), code.indexOf("private fun drawSpider("))
-        assertTrue(silk.contains("silkPath.moveTo(webAnchorX, webAnchorY)"))
-        assertTrue(silk.contains("silkPath.quadTo(midX, midY, centerX, centerY)"))
-        assertTrue(silk.contains("SILK_SAG"))
+        assertTrue("비행 중에만 실크", silk.contains("if (!silkVisible) return"))
+        assertTrue(silk.contains("silkPath.moveTo(silkAnchorX, silkAnchorY)"))
+        assertTrue(silk.contains("silkPath.lineTo(sx, sy)"))
         // 어두운 받침 + 밝은 실선 두 번 그려 밝은/어두운 배경 모두에서 보인다
         assertTrue(drawWeb.contains("withAlpha(Color.BLACK"))
         assertTrue(drawWeb.contains("ColorMath.iconOnAccent(accentColor)"))
@@ -160,10 +164,10 @@ class V130SourceContractTest {
     fun `geometry formulas live in pure SpiderWebGeometry`() {
         val code = codeOnly(spider)
         assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 2.2f"))
-        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.50f"))
-        assertTrue(code.contains("const val RADIAL_COUNT = 9"))
-        assertTrue(code.contains("const val RING_COUNT = 5"))
-        assertTrue(code.contains("const val WEB_FADE_SECONDS = 0.40f"))
+        assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.85f"))
+        assertTrue(code.contains("const val RADIAL_COUNT = 12"))
+        assertTrue(code.contains("const val RING_COUNT = 8"))
+        assertTrue(code.contains("const val WEB_FADE_SECONDS = 0.45f"))
         assertTrue(code.contains("const val WOBBLE_DEG = 6f"))
         assertTrue(code.contains("fun dragProgress("))
         assertTrue(code.contains("fun webAlpha("))
@@ -172,7 +176,12 @@ class V130SourceContractTest {
         assertTrue(code.contains("fun targetRotationDeg("))
         assertTrue(code.contains("fun smoothRotationDeg("))
         assertTrue(code.contains("fun wobbleDeg("))
-        assertTrue(code.contains("fun radialAngles("))
+        assertTrue(code.contains("fun radialAngles360("))
+        assertTrue(code.contains("fun webCenter("))
+        assertTrue(code.contains("fun coverRadius("))
+        assertTrue(code.contains("fun webRadiusAt("))
+        assertTrue(code.contains("fun intersection("))
+        assertTrue(code.contains("fun silkVisible("))
         assertTrue(code.contains("fun ringFractions("))
         assertTrue(code.contains("fun tensionControl("))
         assertTrue(code.contains("Math.toDegrees(atan2("))

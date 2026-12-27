@@ -29,6 +29,7 @@ import android.speech.SpeechRecognizer
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -41,6 +42,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.dogyeom.yeoboseyo.MainActivity
@@ -57,12 +60,17 @@ import com.dogyeom.yeoboseyo.core.HoldToSettingsGesture
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import com.dogyeom.yeoboseyo.core.RadialDialGeometry
 import com.dogyeom.yeoboseyo.core.RecognizerText
+import com.dogyeom.yeoboseyo.core.SafeRect
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.SpiderOffsetGeometry
+import com.dogyeom.yeoboseyo.core.SpiderPreyGame
+import com.dogyeom.yeoboseyo.core.SpiderPreySpec
 import com.dogyeom.yeoboseyo.core.SpiderWebGeometry
 import com.dogyeom.yeoboseyo.core.SquashStretch
 import com.dogyeom.yeoboseyo.core.WallSnapMotion
+import com.dogyeom.yeoboseyo.core.WebBoard
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
 import com.dogyeom.yeoboseyo.data.AppPrefs
 import com.dogyeom.yeoboseyo.data.AppRepository
@@ -101,6 +109,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val DRAG_DIRECTION_MIN_STEP_PX = 1.0f
         /** v1.3.0: 손을 뗄 때 방향을 갱신할 최소 속도(px/s). */
         private const val RELEASE_DIRECTION_MIN_VELOCITY = 120f
+        /** v1.4.0: 거미 시각 중심이 화면 가장자리에 닿지 않도록 남기는 여유(dp). */
+        private const val SPIDER_SCREEN_MARGIN_DP = 10
 
         @Volatile
         var isRunning: Boolean = false
@@ -176,6 +186,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
     /** 거미 웹 앵커 = 도킹했던 벽 가장자리 부착 지점(px). */
     private var webAnchorX: Float = 0f
     private var webAnchorY: Float = 0f
+
+    // ── v1.4.0: 손가락 오프셋 · 날아가는 실크 · 먹잇감 미니게임 ──
+    /** 터치 중심 대비 거미 시각 중심의 오프셋(px) — 손가락 밖(위쪽 우선 42~48dp)으로 기어나온다. */
+    private var spiderOffsetX: Float = 0f
+    private var spiderOffsetY: Float = 0f
+    /** low-pass 로 따라갈 오프셋 목표(px). */
+    private var spiderOffsetTargetX: Float = 0f
+    private var spiderOffsetTargetY: Float = 0f
+    /** low-pass 스무딩된 드래그 방향 단위 벡터(오프셋 방향 성분). */
+    private var spiderDirX: Float = 0f
+    private var spiderDirY: Float = 0f
+    private var spiderDirTargetX: Float = 0f
+    private var spiderDirTargetY: Float = 0f
+    /** 손을 떼고 벽으로 날아가는 동안에만 true — 거미 꼬리 → 도착 벽 앵커(px) 실크 라인. */
+    private var silkVisible: Boolean = false
+    private var silkAnchorX: Float = 0f
+    private var silkAnchorY: Float = 0f
+    /** 드래그 세션 먹잇감 미니게임(순수 상태) — 최고 기록 저장은 AppRepository. */
+    private val preyGame = SpiderPreyGame()
+    /** v1.4.0: 캡슐 창이 열려 있는 동안만 등록하는 예측형 뒤로가기 콜백. */
+    private var capsuleBackCallback: OnBackInvokedCallback? = null
 
     // ── 5초 꾹 누르기 → 설정 ────────────────────────────────
     private val holdGesture = HoldToSettingsGesture()
@@ -720,8 +751,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
         lastDragCy = cy
         if (step >= DRAG_DIRECTION_MIN_STEP_PX) {
             spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(stepX, stepY)
+            // v1.4.0: 드래그 방향 단위 벡터 — 손가락 밖 오프셋의 방향 성분(dirX·16dp, dirY·10dp)
+            spiderDirTargetX = stepX / step
+            spiderDirTargetY = stepY / step
             if (!spiderRotInit) {
                 spiderRotDeg = spiderTargetRotDeg
+                spiderDirX = spiderDirTargetX
+                spiderDirY = spiderDirTargetY
                 spiderRotInit = true
             }
         }
@@ -729,15 +765,51 @@ class FloatingBubbleService : Service(), RecognitionListener {
             if (!spiderDragging) {
                 spiderDragging = true
                 spiderWobbleTime = 0f
+                // v1.4.0: 새 드래그 세션 — 점수 0 · 먹잇감 스폰 전
+                preyGame.beginSession()
             }
             webFade = 1f
             spiderProgress = p
             spiderMorph = p
+            // v1.4.0: 웹이 펼쳐지기 시작할 때(드래그 세션당 1회) 교차점에 먹잇감 4~5마리 스폰
+            if (!preyGame.spawned) spawnPrey(initial = true, avoidX = cx + spiderOffsetX, avoidY = cy + spiderOffsetY)
             syncSpiderState()
         }
     }
 
-    /** 거미·웹 상태를 캔버스에 넘긴다(진행도 × 페이드아웃 알파, 걷기 흔들림 포함). */
+    /**
+     * v1.4.0: 지금 화면·웹 앵커 기준의 풀 웹 판(중심 · coverR · 12가닥 · 8겹 · 안전 영역).
+     * 화면 크기를 아직 모르면 null.
+     */
+    private fun webBoard(): WebBoard? {
+        val (sw, sh) = screenSize()
+        if (sw <= 0 || sh <= 0) return null
+        val w = sw.toFloat()
+        val h = sh.toFloat()
+        val center = SpiderWebGeometry.webCenter(webAnchorX, webAnchorY, w, h)
+        val coverR = SpiderWebGeometry.coverRadius(center[0], center[1], w, h)
+        // 안전 영역: 좌우 20dp · 위는 상태바 + 점수 배지(84dp) 아래 · 아래는 내비게이션 바(48dp) 위
+        val safe = SafeRect(dp(20).toFloat(), dp(84).toFloat(), w - dp(20), h - dp(48))
+        return WebBoard(
+            centerX = center[0],
+            centerY = center[1],
+            webR = coverR,
+            angles = SpiderWebGeometry.radialAngles360(),
+            rings = SpiderWebGeometry.ringFractions(),
+            safe = safe
+        )
+    }
+
+    /** v1.4.0: 먹잇감 배치 — 첫 스폰 4~5마리 / 다 잡았을 때 리스폰 3~4마리. 터치/거미에서 80dp 이상 떨어진 교차점. */
+    private fun spawnPrey(initial: Boolean, avoidX: Float, avoidY: Float) {
+        val board = webBoard() ?: return
+        val minDist = dp(SpiderPreySpec.SPAWN_MIN_DIST_DP.toInt()).toFloat()
+        val sep = dp(SpiderPreySpec.MIN_SEPARATION_DP.toInt()).toFloat()
+        if (initial) preyGame.spawnInitial(board, avoidX, avoidY, minDist, sep)
+        else preyGame.respawn(board, avoidX, avoidY, minDist, sep)
+    }
+
+    /** 거미·웹·먹잇감 상태를 캔버스에 넘긴다(진행도 × 페이드아웃 알파, 걷기 흔들림, 오프셋, 비행 실크 포함). */
     private fun syncSpiderState() {
         val v = metaballView ?: return
         v.setSpiderEnabled(spiderEnabled)
@@ -746,6 +818,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val wobble = if (spiderEnabled && (spiderDragging || (spiderInFlight && !spiderLanded))) {
             SpiderWebGeometry.wobbleDeg(spiderWobbleTime)
         } else 0f
+        // v1.4.0: 세션 페이드(먹잇감·점수 배지) = 1 → 착지 후 0.45초에 걸쳐 0
+        val fade = if (spiderEnabled && active) webFade.coerceIn(0f, 1f) else 0f
+        // v1.4.0: 실크 라인은 드래그 중에는 없다 — 손을 떼고 벽으로 날아가는 동안(착지 전)에만
+        val silkOn = spiderEnabled && SpiderWebGeometry.silkVisible(spiderDragging, spiderInFlight, spiderLanded)
         v.setSpider(
             morph = if (spiderEnabled) spiderMorph else 0f,
             rotationDeg = spiderRotDeg,
@@ -753,7 +829,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
             webAlpha = webA,
             webProgress = if (spiderEnabled) spiderProgress else 0f,
             anchorX = webAnchorX,
-            anchorY = webAnchorY
+            anchorY = webAnchorY,
+            offsetX = if (spiderEnabled) spiderOffsetX else 0f,
+            offsetY = if (spiderEnabled) spiderOffsetY else 0f,
+            fade = fade,
+            silkOn = silkOn,
+            silkX = silkAnchorX,
+            silkY = silkAnchorY
+        )
+        v.setPrey(
+            prey = if (spiderEnabled) preyGame.prey else emptyList(),
+            popups = if (spiderEnabled) preyGame.popups else emptyList(),
+            score = preyGame.score,
+            best = AppRepository.spiderHighScore.value,
+            timeSec = preyGame.timeSec
         )
     }
 
@@ -772,6 +861,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderRotInit = false
         spiderWobbleTime = 0f
         spiderLandElapsed = 0f
+        // v1.4.0: 오프셋 · 비행 실크 · 먹잇감 세션 초기화
+        spiderOffsetX = 0f
+        spiderOffsetY = 0f
+        spiderOffsetTargetX = 0f
+        spiderOffsetTargetY = 0f
+        spiderDirX = 0f
+        spiderDirY = 0f
+        spiderDirTargetX = 0f
+        spiderDirTargetY = 0f
+        silkVisible = false
+        preyGame.reset()
         syncSpiderState()
     }
 
@@ -786,13 +886,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
     }
 
-    /** 프레임 한 번: 회전 low-pass 스무딩 · 걷기 흔들림 시간 · 착지 후 모핑 복귀와 웹 페이드아웃. */
+    /** 프레임 한 번: 회전 low-pass 스무딩 · 걷기 흔들림 · 손가락 오프셋 · 먹잇감 포획 · 착지 복귀/페이드아웃. */
     private fun stepSpider(dt: Float) {
         if (!spiderEnabled) return
         if (spiderDragging || spiderInFlight) {
             spiderWobbleTime += dt
             spiderRotDeg = SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)
         }
+        if (spiderDragging) stepSpiderOffsetAndPrey(dt)
+        else if (spiderInFlight || spiderLanded) stepSpiderOffsetReturn(dt)
+        if (spiderDragging || spiderInFlight || spiderLanded) preyGame.update(dt)
         if (spiderLanded) {
             spiderLandElapsed += dt
             spiderMorph = spiderReleaseMorph * SpiderWebGeometry.morphBack(spiderLandElapsed)
@@ -811,9 +914,55 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 spiderRotInit = false
                 spiderWobbleTime = 0f
                 spiderLandElapsed = 0f
+                silkVisible = false
+                preyGame.reset()
             }
         }
         syncSpiderState()
+    }
+
+    /**
+     * v1.4.0: 드래그 중 거미 시각 오프셋 — 손가락 위쪽 42~48dp 로 기어나오며 드래그 방향 성분을 low-pass 로 섞는다.
+     * 같은 프레임에 거미 시각 중심으로 먹잇감을 쓸어 담고(포획 → 15ms 틱 진동 · 점수 저장), 다 잡으면 리스폰한다.
+     */
+    private fun stepSpiderOffsetAndPrey(dt: Float) {
+        spiderDirX = SpiderOffsetGeometry.smooth(spiderDirX, spiderDirTargetX, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
+        spiderDirY = SpiderOffsetGeometry.smooth(spiderDirY, spiderDirTargetY, dt, SpiderOffsetGeometry.DIR_SMOOTH_RATE)
+        val targetDp = SpiderOffsetGeometry.targetOffsetDp(spiderDirX, spiderDirY)
+        spiderOffsetTargetX = targetDp[0] * resources.displayMetrics.density
+        spiderOffsetTargetY = targetDp[1] * resources.displayMetrics.density
+        spiderOffsetX = SpiderOffsetGeometry.smooth(spiderOffsetX, spiderOffsetTargetX, dt, SpiderOffsetGeometry.SMOOTH_RATE)
+        spiderOffsetY = SpiderOffsetGeometry.smooth(spiderOffsetY, spiderOffsetTargetY, dt, SpiderOffsetGeometry.SMOOTH_RATE)
+        val lp = bubbleParams ?: return
+        val touchX = lp.x + lp.width / 2f
+        val touchY = lp.y + lp.height / 2f
+        val (sw, sh) = screenSize()
+        val clamped = SpiderOffsetGeometry.clampToScreen(
+            touchX, touchY, spiderOffsetX, spiderOffsetY,
+            sw.toFloat(), sh.toFloat(), dp(SPIDER_SCREEN_MARGIN_DP).toFloat()
+        )
+        spiderOffsetX = clamped[0]
+        spiderOffsetY = clamped[1]
+        // 먹잇감 포획 판정 — 거미 시각 중심(손가락 + 오프셋)과 먹잇감 중심 거리 ≤ R×1.15
+        if (preyGame.spawned) {
+            val visX = touchX + spiderOffsetX
+            val visY = touchY + spiderOffsetY
+            val hitRadius = SpiderPreySpec.hitRadiusPx(lp.width / 2f)
+            val gained = preyGame.capture(visX, visY, hitRadius)
+            if (gained > 0) {
+                vibrateTick()
+                AppRepository.recordSpiderScore(this, preyGame.score)
+                if (preyGame.prey.isEmpty()) spawnPrey(initial = false, avoidX = visX, avoidY = visY)
+            }
+        }
+    }
+
+    /** v1.4.0: 손을 뗀 뒤(벽으로 날아가는 동안·착지 복귀) 오프셋을 0 으로 부드럽게 되돌려 착지 위치와 합친다. */
+    private fun stepSpiderOffsetReturn(dt: Float) {
+        spiderOffsetX = SpiderOffsetGeometry.smooth(spiderOffsetX, 0f, dt, SpiderOffsetGeometry.RETURN_RATE)
+        spiderOffsetY = SpiderOffsetGeometry.smooth(spiderOffsetY, 0f, dt, SpiderOffsetGeometry.RETURN_RATE)
+        if (abs(spiderOffsetX) < 0.05f) spiderOffsetX = 0f
+        if (abs(spiderOffsetY) < 0.05f) spiderOffsetY = 0f
     }
 
     // ── 물리 프레임 루프 (벽 스냅 스프링 · 스쿼시/스트레치) ─────
@@ -873,11 +1022,18 @@ class FloatingBubbleService : Service(), RecognitionListener {
             spiderReleaseProgress = spiderProgress
             webFade = 1f
             spiderLandElapsed = 0f
+            // v1.4.0: 날아가는 동안에만 꼬리 실크 라인 — 도착 벽 앵커(착지 중심 y)로 팽팽하게 잇는다
+            silkVisible = true
+            silkAnchorX = if (wall == DockWall.LEFT) 0f else sw.toFloat()
+            silkAnchorY = snapped.second + size / 2f
+            spiderOffsetTargetX = 0f
+            spiderOffsetTargetY = 0f
             if (hypot(vx.toDouble(), vy.toDouble()).toFloat() >= RELEASE_DIRECTION_MIN_VELOCITY) {
                 spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(vx, vy)
             }
             syncSpiderState()
         } else {
+            silkVisible = false
             resetSpiderVisual()
         }
         syncMetaballGeometry()
@@ -897,6 +1053,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
             // v1.3.0: 벽에 찰싹 붙는 순간 — 거미→물방울 모핑 복귀와 거미 웹 페이드아웃이 시작된다
             spiderLanded = true
             spiderLandElapsed = 0f
+            // v1.4.0: 벽에 착지하면 실크 라인은 사라진다
+            silkVisible = false
         }
         if (wallSnap.landed) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
         // 도킹 목표 x 는 벽 밖(왼쪽 -inset, 오른쪽 sw-size+inset)으로 살짝 나가므로 그만큼도 허용한다
@@ -1016,6 +1174,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         spiderMorph = 0f
         spiderProgress = 0f
         webFade = 0f
+        silkVisible = false
+        preyGame.reset()
         removeMetaballWindow()
         val view = bubbleView ?: return
         bubbleView = null
@@ -1063,7 +1223,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
             (sw - dp(16)).coerceAtLeast(dp(200)),
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            // v1.4.0: 캡슐이 열려 있는 동안만 포커스를 받아 뒤로가기(KEYCODE_BACK)로 닫는다 — FLAG_NOT_FOCUSABLE 없음.
+            // FLAG_ALT_FOCUSABLE_IM 으로 입력기가 없는 캡슐에 소프트 키보드가 뜨지 않게 막는다.
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -1073,7 +1235,35 @@ class FloatingBubbleService : Service(), RecognitionListener {
         wm.addView(root, lp)
         capsuleRoot = root
         capsuleParams = lp
+        installCapsuleBackClose(root)
         startListeningFresh()
+    }
+
+    /**
+     * v1.4.0: 하단 캡슐 창이 열려 있는 동안만 포커스를 받아 뒤로가기로 닫는다.
+     *  - system 뒤로가기 키: OnKeyListener 의 KEYCODE_BACK (DOWN 소비, UP 에서 closeCapsule)
+     *  - API 33+ 예측형 뒤로가기: OnBackInvokedCallback (창이 닫힐 때 removeCapsuleWindow 에서 해제)
+     */
+    private fun installCapsuleBackClose(root: View) {
+        root.isFocusable = true
+        root.isFocusableInTouchMode = true
+        root.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) closeCapsule()
+                true
+            } else false
+        }
+        root.requestFocus()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val dispatcher = root.findOnBackInvokedDispatcher()
+            val cb = OnBackInvokedCallback { closeCapsule() }
+            if (dispatcher != null) {
+                runCatching {
+                    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+                    capsuleBackCallback = cb
+                }
+            }
+        }
     }
 
     private fun closeCapsule() {
@@ -1087,6 +1277,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     private fun removeCapsuleWindow() {
         val root = capsuleRoot ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            capsuleBackCallback?.let { cb ->
+                runCatching { root.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb) }
+            }
+            capsuleBackCallback = null
+        }
         capsuleRoot = null
         capsuleParams = null
         shareScroll = null
@@ -1642,7 +1838,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            // v1.4.0: 다이얼이 열려 있는 동안만 포커스를 받아 뒤로가기(KEYCODE_BACK)로 닫는다 — FLAG_NOT_FOCUSABLE 없음.
+            // 닫히면 창을 removeView 하므로 평소엔 다른 앱의 키 입력·뒤로가기를 방해하지 않는다.
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -1750,6 +1948,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun vibrateStrong() {
         runCatching {
             defaultVibrator()?.vibrate(VibrationEffect.createOneShot(70, 230))
+        }
+    }
+
+    /** v1.4.0: 먹잇감 포획 — 짧고 경쾌한 15ms 틱. */
+    private fun vibrateTick() {
+        runCatching {
+            defaultVibrator()?.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE))
         }
     }
 

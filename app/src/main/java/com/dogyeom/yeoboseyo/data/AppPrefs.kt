@@ -33,9 +33,17 @@ class AppPrefs(context: Context) {
         sp.edit().putString(KEY_HISTORY, HistoryCodec.encode(list)).apply()
     }
 
+    /** v1.4.0: 거미줄 먹잇감 미니게임 최고 기록(점). 설정 13필드 인코딩과 별개 키로 둔다. */
+    fun loadSpiderHighScore(): Int = sp.getInt(KEY_SPIDER_HIGH_SCORE, 0).coerceAtLeast(0)
+
+    fun saveSpiderHighScore(score: Int) {
+        sp.edit().putInt(KEY_SPIDER_HIGH_SCORE, score.coerceAtLeast(0)).apply()
+    }
+
     companion object {
         const val KEY_SETTINGS = "settings"
         const val KEY_RECENT = "recent"
         const val KEY_HISTORY = "history"
+        const val KEY_SPIDER_HIGH_SCORE = "spiderHighScore"
     }
 }

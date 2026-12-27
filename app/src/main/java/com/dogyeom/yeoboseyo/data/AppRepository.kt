@@ -8,6 +8,7 @@ import com.dogyeom.yeoboseyo.core.AppTarget
 import com.dogyeom.yeoboseyo.core.HistoryOps
 import com.dogyeom.yeoboseyo.core.HistoryEntry
 import com.dogyeom.yeoboseyo.core.MruOps
+import com.dogyeom.yeoboseyo.core.SpiderScoreOps
 import java.util.UUID
 
 /**
@@ -20,10 +21,13 @@ object AppRepository {
     private val _settings = mutableStateOf(AppSettings())
     private val _recent = mutableStateOf<List<AppTarget>>(emptyList())
     private val _history = mutableStateOf<List<HistoryEntry>>(emptyList())
+    /** v1.4.0: 거미줄 먹잇감 미니게임 최고 기록(점) — 설정 13필드와 별개로 SharedPreferences 에 저장. */
+    private val _spiderHighScore = mutableStateOf(0)
 
     val settings: State<AppSettings> get() = _settings
     val recent: State<List<AppTarget>> get() = _recent
     val history: State<List<HistoryEntry>> get() = _history
+    val spiderHighScore: State<Int> get() = _spiderHighScore
 
     @Synchronized
     fun init(context: Context) {
@@ -33,6 +37,7 @@ object AppRepository {
         _settings.value = p.loadSettings()
         _recent.value = p.loadRecent()
         _history.value = p.loadHistory()
+        _spiderHighScore.value = p.loadSpiderHighScore()
     }
 
     private fun requirePrefs(context: Context? = null): AppPrefs {
@@ -47,6 +52,19 @@ object AppRepository {
         _settings.value = p.loadSettings()
         _recent.value = p.loadRecent()
         _history.value = p.loadHistory()
+        _spiderHighScore.value = p.loadSpiderHighScore()
+    }
+
+    /** v1.4.0: 이번 드래그 점수가 최고 기록을 넘으면 갱신·저장한다. 반환: 갱신된 최고 기록. */
+    fun recordSpiderScore(context: Context? = null, score: Int): Int {
+        val p = requirePrefs(context)
+        if (score <= _spiderHighScore.value) return _spiderHighScore.value
+        val next = SpiderScoreOps.record(_spiderHighScore.value, score)
+        if (next != _spiderHighScore.value) {
+            _spiderHighScore.value = next
+            p.saveSpiderHighScore(next)
+        }
+        return _spiderHighScore.value
     }
 
     fun updateSettings(context: Context? = null, transform: (AppSettings) -> AppSettings) {

@@ -10,12 +10,16 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DialLayout
 import com.dogyeom.yeoboseyo.core.DialSlot
@@ -41,6 +45,9 @@ data class DialEntry(
  *    (설정 화면 바로 열기). 다이얼을 여는 첫 길게 누르기 터치의 UP 이 아니라, 열린 뒤의 새 DOWN→UP 탭만 받는다.
  *  - **v1.3.0 라벨 겹침 수정**: 비선택 아이템은 원형 아이콘만 깔끔하게 그리고, 손가락이 닿은(하이라이트된)
  *    항목 하나만 중심 버블 위 이름 배지로 강조한다 — 라벨이 아래 아이콘을 침범하지 않는다.
+ *  - **v1.4.0 뒤로가기로 취소**: 다이얼 창은 열려 있는 동안에만 포커스를 받고(서비스가 FLAG_NOT_FOCUSABLE 없이 띄움),
+ *    `dispatchKeyEvent` 의 KEYCODE_BACK(ACTION_UP) · API 33+ [OnBackInvokedCallback] 으로 [dismissDial] → 다이얼을 닫는다.
+ *    닫히면 창 자체가 removeView 되므로 평소엔 다른 앱의 키 입력·뒤로가기를 전혀 방해하지 않는다.
  *  - 가운데 버블 위에 인식된 텍스트 말풍선이 붙는다.
  */
 @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -60,6 +67,15 @@ class RadialDialView(
         const val CLOSE_TOUCH_DP = 22f
         const val CLOSE_GAP_DP = 20f
         const val GAP_DP = 8f
+    }
+
+    /** v1.4.0: API 33+ 예측형 뒤로가기 콜백 — 창에 붙는 동안만 등록한다. */
+    private var backCallback: OnBackInvokedCallback? = null
+
+    init {
+        // v1.4.0: 뒤로가기 키를 받으려면 창이 포커스를 가져야 하고, 뷰가 터치 모드에서 포커스를 받을 수 있어야 한다
+        isFocusable = true
+        isFocusableInTouchMode = true
     }
 
     private var accent: Int = accentArgb
@@ -248,6 +264,52 @@ class RadialDialView(
     override fun performClick(): Boolean {
         super.performClick()
         return true
+    }
+
+    // ── v1.4.0 뒤로가기로 취소 ──────────────────────────────
+
+    /** 뒤로가기 → 다이얼 닫기(서비스가 넘긴 onDismiss = closeDial). 항상 true 로 소비한다. */
+    fun dismissDial(): Boolean {
+        onDismiss()
+        return true
+    }
+
+    /**
+     * v1.4.0: 시스템 뒤로가기(KEYCODE_BACK)를 받으면 다이얼을 닫는다.
+     * DOWN 은 다른 기본 처리(앱 종료 등)로 새지 않게 소비만 하고, UP 에서 실제로 닫는다.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) dismissDial()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestFocus()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // 예측형 뒤로가기(targetSdk 35)에서도 KEYCODE_BACK 대신 이 콜백으로 뒤로가기가 온다
+            val dispatcher = findOnBackInvokedDispatcher()
+            val cb = OnBackInvokedCallback { dismissDial() }
+            if (dispatcher != null) {
+                runCatching {
+                    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+                    backCallback = cb
+                }
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { cb ->
+                runCatching { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb) }
+            }
+            backCallback = null
+        }
+        super.onDetachedFromWindow()
     }
 
     // ── 그리기 ────────────────────────────────────────────

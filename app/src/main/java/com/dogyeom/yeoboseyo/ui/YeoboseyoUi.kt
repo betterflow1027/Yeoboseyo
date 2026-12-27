@@ -483,6 +483,8 @@ private fun SettingsTab(
 ) {
     val context = LocalContext.current
     val accent = LocalYeoAccent.current
+    // v1.4.0: 거미줄 먹잇감 미니게임 최고 기록 — 설정 탭 스위치 카드 아래에 작게 보여 준다
+    val spiderHighScore = AppRepository.spiderHighScore.value
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState())
@@ -602,31 +604,38 @@ private fun SettingsTab(
 
         Spacer(Modifier.height(10.dp))
 
-        // ── v1.3.0: 드래그 거미 웹 변신 ──
+        // ── v1.3.0: 드래그 거미 웹 변신 (+ v1.4.0 최고 기록) ──
         SectionCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("드래그 거미 웹 변신", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "버블을 끌면 거미로 변신해 거미줄을 타고 이동해요",
-                        fontSize = 12.sp,
-                        color = YeoColors.TextDim,
-                        lineHeight = 17.sp
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("드래그 거미 웹 변신", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "버블을 끌면 거미로 변신해 거미줄을 타고 이동해요",
+                            fontSize = 12.sp,
+                            color = YeoColors.TextDim,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.spiderDragEnabled,
+                        onCheckedChange = { on ->
+                            AppRepository.updateSettings(context) { it.copy(spiderDragEnabled = on) }
+                        },
+                        colors = accentSwitchColors()
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = settings.spiderDragEnabled,
-                    onCheckedChange = { on ->
-                        AppRepository.updateSettings(context) { it.copy(spiderDragEnabled = on) }
-                    },
-                    colors = accentSwitchColors()
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "최고 기록: ${spiderHighScore}점",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent.ink
                 )
             }
         }
