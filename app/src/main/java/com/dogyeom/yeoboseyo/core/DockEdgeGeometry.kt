@@ -19,20 +19,22 @@ enum class DockEdge {
 }
 
 /**
- * 도킹 경계(px) — 버블 반지름·화면 크기·안전 여백으로 만든 4방향 도킹 가능 범위.
+ * 도킹 경계(px) — 버블 반지름·캔버스 크기로 만든 4방향 도킹 가능 범위.
  *
- *  - 좌·우 벽에 붙은 버블 중심: x = 0.92R / 화면폭 − 0.92R, y ∈ [sideMinCenterY, sideMaxCenterY]
- *  - 상·하 벽에 붙은 버블 중심: y = topSafe + 0.92R / 화면높이 − bottomSafe − 0.92R, x ∈ [sideMinCenterX, sideMaxCenterX]
- *
- *  상단은 상태바 + 카메라 펀치홀 아래 안전 여백([topSafePx]), 하단은 시스템 내비게이션 바 위 안전 여백
- *  ([bottomSafePx]) 안쪽으로만 붙어 버튼을 가리거나 못 누르게 되는 일이 없다.
+ * v1.5.1: 좌표계는 **오버레이 창(BubbleMetaballView) 캔버스 = 콘텐츠 프레임** 그대로다.
+ *  - 화면 좌표계(상태바·내비게이션 바 포함)와 캔버스 좌표계가 달라 상·하 물방울이 허공에 뜨고 잘리던 버그를
+ *    없애기 위해, 벽은 캔버스 경계 그 자체로 둔다.
+ *      · 좌벽 x = 0, 우벽 x = screenW, 상벽 y = 0, 하벽 y = screenH
+ *      · 이 캔버스의 위쪽 끝은 상태바/펀치홀 바로 아래, 아래쪽 끝은 내비게이션 바 바로 위다.
+ *  - 벽에 붙은 버블 중심: 좌·우 x = 0.92R / W − 0.92R, 상·하 y = 0.92R / H − 0.92R
+ *  - 상·하 도킹을 따라가는 x 좌표는 `1.92R`(물방울이 벽에 닿는 평평한 어깨 반폭) 안쪽으로 클램핑해
+ *    화면 좌우 모서리에서 물방울이 잘리지 않는다.
+ *  - 좌·우 도킹을 따라가는 y 좌표는 상단 [withSideMargins] 여백과 하단 예약([withSideMargins]) 안쪽이다.
  */
 data class DockBounds(
     val radiusPx: Float,
     val screenW: Float,
     val screenH: Float,
-    val topSafePx: Float,
-    val bottomSafePx: Float,
     val sideMinCenterY: Float,
     val sideMaxCenterY: Float,
     val sideMinCenterX: Float,
@@ -46,8 +48,11 @@ data class DockBounds(
     /** 버블 중심이 도킹 경계에 닿는 가장 안쪽 좌표(화면 중앙 쪽에서 본 도킹 사각형). */
     val minCenterX: Float get() = dockedCenterDistPx
     val maxCenterX: Float get() = (screenW - dockedCenterDistPx).coerceAtLeast(dockedCenterDistPx)
-    val minCenterY: Float get() = topSafePx + dockedCenterDistPx
-    val maxCenterY: Float get() = (screenH - bottomSafePx - dockedCenterDistPx).coerceAtLeast(minCenterY)
+    val minCenterY: Float get() = dockedCenterDistPx
+    val maxCenterY: Float get() = (screenH - dockedCenterDistPx).coerceAtLeast(dockedCenterDistPx)
+
+    /** 상·하 벽에 붙은 물방울의 평평한 어깨 반폭 = 1.92R (도킹 시 벽 접점 높이). */
+    val dropShoulderPx: Float get() = dockedCenterDistPx + radiusPx
 }
 
 /** 4방향 스냅 예측 결과 — 착지 가장자리와 버블 중심·창 좌상단 좌표(px). */
@@ -70,49 +75,60 @@ data class RayHit(
 )
 
 /**
- * v1.5.0 4방향 스냅 + 던진 방향 착지 예측 (순수 기하, 안드로이드 의존 없음).
+ * v1.5.0 → v1.5.1 4방향 스냅 + 던진 방향 착지 예측 (순수 기하, 안드로이드 의존 없음).
  *
- *  - **던지기**(`flingSpeed ≥ 420dp/s`): 출발 중심에서 속도 방향 단위 벡터로 쏜 반직선이 도킹 사각형의 네 변
+ *  - **던지기**(`flingSpeed ≥ 180dp/s`): 출발 중심에서 속도 방향 단위 벡터로 쏜 반직선이 도킹 사각형의 네 변
  *    중 가장 먼저 만나는 곳([rayHit])에 착지한다 — 오른쪽 위로 휙 던지면 실제 궤적이 먼저 닿는 벽(상단 오른쪽
- *    또는 오른쪽 상단)에 정확히 붙는다.
- *  - **가볍게 놓기**(`flingSpeed < 420dp/s`): 현재 위치에서 가장 가까운 4방향 가장자리로 스냅한다.
+ *    또는 오른쪽 상단)에 정확히 붙는다. (v1.5.1: 420 → 180dp/s — 일상적인 가벼운 스와이프도 의도한 방향으로)
+ *  - **가볍게 놓기**(`flingSpeed < 180dp/s`): 현재 위치에서 가장 가까운 4방향 가장자리로 스냅한다.
  *  - 비행은 출발점 → 착지점 직선 + ease-out cubic([easeOutCubic]) — [flightDuration] 만큼 날아간다.
+ *    (v1.5.1: 0.14~0.42초 → 0.10~0.24초 — 더 빠릿하고 시원한 `휙!`)
  */
 object DockEdgeGeometry {
 
-    /** 던지기 판정 임계 속도(dp/s). 이 이상이면 속도 방향 ray 로 착지 가장자리를 정한다. */
-    const val FLING_THRESHOLD_DP_S = 420f
+    /** 던지기 판정 임계 속도(dp/s). v1.5.1: 420 → 180 — 가벼운 스와이프도 던진 방향 wall 로 날아간다. */
+    const val FLING_THRESHOLD_DP_S = 180f
 
-    /** 비행 최소·최대 시간(초). */
-    const val MIN_FLIGHT_SECONDS = 0.14f
-    const val MAX_FLIGHT_SECONDS = 0.42f
+    /** 비행 최소·최대 시간(초). v1.5.1: 0.14~0.42 → 0.10~0.24 — 경쾌하게 휙 붙는다. */
+    const val MIN_FLIGHT_SECONDS = 0.10f
+    const val MAX_FLIGHT_SECONDS = 0.24f
 
     /** 약하게 놓았을 때 비행 시간 계산에 쓰는 기준 속도(px/s). */
     const val FLIGHT_REF_SPEED_PX_S = 600f
 
-    /** 도킹 경계 계산 편의 — 좌우 벽의 세로 범위는 상태바/하단 예약 여백부터, 상하는 안전 여백부터. */
+    /**
+     * 도킹 경계 — [screenW]·[screenH] 는 오버레이 캔버스(콘텐츠 프레임) 크기(px).
+     * 벽은 캔버스 경계 0 / screenW / screenH 그 자체다(상태바·내비게이션 바 여백을 기하에 더하지 않는다).
+     */
     fun bounds(
         radiusPx: Float,
         screenW: Float,
         screenH: Float,
-        topSafePx: Float,
-        bottomSafePx: Float,
         density: Float,
-        sideTopMarginPx: Float = topSafePx,
-        sideBottomMarginPx: Float = bottomSafePx,
+        sideTopMarginPx: Float = 0f,
+        sideBottomMarginPx: Float = 0f,
         sideMarginX: Float = 0f
-    ): DockBounds = DockBounds(
-        radiusPx = radiusPx,
-        screenW = screenW,
-        screenH = screenH,
-        topSafePx = topSafePx,
-        bottomSafePx = bottomSafePx,
-        sideMinCenterY = sideTopMarginPx + radiusPx,
-        sideMaxCenterY = (screenH - sideBottomMarginPx - radiusPx).coerceAtLeast(sideTopMarginPx + radiusPx),
-        sideMinCenterX = sideMarginX + radiusPx,
-        sideMaxCenterX = (screenW - sideMarginX - radiusPx).coerceAtLeast(sideMarginX + radiusPx),
-        density = density
-    )
+    ): DockBounds {
+        // 좌·우 벽에 붙은 물방울은 중심에서 위아래로 1.92R 까지 어깨가 뻗는다 — 그만큼은 벽 끝에서 띄운다.
+        val shoulder = MetaballGeometry.dockCenterDistancePx(radiusPx) + radiusPx
+        val sideTop = maxOf(sideTopMarginPx, shoulder)
+        val sideBottom = maxOf(sideBottomMarginPx, shoulder)
+        val sideMinY = sideTop + radiusPx
+        val sideMaxY = (screenH - sideBottom - radiusPx).coerceAtLeast(sideMinY)
+        // 상·하 벽에 붙은 물방울의 평평한 어깨(1.92R)가 좌우 모서리에서 잘리지 않도록 안쪽으로 클램핑한다.
+        val minX = shoulder + sideMarginX
+        val maxX = (screenW - shoulder - sideMarginX).coerceAtLeast(minX)
+        return DockBounds(
+            radiusPx = radiusPx,
+            screenW = screenW,
+            screenH = screenH,
+            sideMinCenterY = sideMinY,
+            sideMaxCenterY = sideMaxY,
+            sideMinCenterX = minX,
+            sideMaxCenterX = maxX,
+            density = density
+        )
+    }
 
     /** 현재 버블 중심에서 가장 가까운 4방향 가장자리. 동률이면 가로(오른쪽 우선) — 기존 좌우 규칙과 같다. */
     fun nearestEdge(centerX: Float, centerY: Float, bounds: DockBounds): DockEdge {
@@ -123,7 +139,7 @@ object DockEdgeGeometry {
         val dTop = centerY - bounds.minCenterY
         if (dTop < bestDist) { best = DockEdge.TOP; bestDist = dTop }
         val dBottom = bounds.maxCenterY - centerY
-        if (dBottom < bestDist) { best = DockEdge.BOTTOM }
+        if (dBottom < bestDist) best = DockEdge.BOTTOM
         return best
     }
 
@@ -207,7 +223,7 @@ object DockEdgeGeometry {
 
     /**
      * 손을 뗀 순간의 중심·속도(px/s)로 착지점을 예측한다.
-     *  - 던지기(속도 ≥ 420dp/s) → 속도 방향 ray 가 처음 만나는 변
+     *  - 던지기(속도 ≥ 180dp/s) → 속도 방향 ray 가 처음 만나는 변
      *  - 가볍게 놓기 → 가장 가까운 가장자리
      */
     fun predictLanding(
@@ -230,7 +246,38 @@ object DockEdgeGeometry {
         return landingOnEdge(edge, centerX, centerY, bounds, flung = false)
     }
 
-    /** 비행 시간(초) — 이동 거리 / 속도(기준 속도 이상), 0.14~0.42초로 보정. */
+    /**
+     * v1.5.1: 손가락을 떼기 직전 미세하게 멈칫해 VelocityTracker 속도가 죽어도, 던지려던 방향·속도를 살린다.
+     *  - [vtVx]/[vtVy]: VelocityTracker 의 (1000ms 기준) 속도 벡터
+     *  - [recentVx]/[recentVy]: 최근 [ReleaseVelocity.RECENT_WINDOW_MS] 구간 변위로 계산한 속도 벡터(손을 뗀 점 포함)
+     *  - [peakVx]/[peakVy]: 최근 [ReleaseVelocity.PEAK_WINDOW_MS] 구간에서 가장 빨랐던 연속 프레임 속도 벡터
+     *  - [thresholdPx]: 던지기 임계 속도(px/s). 모든 후보가 이보다 느리면 가장 정직한(가장 느린) vt 를 그대로 돌려준다.
+     * 규칙: ① vt 가 충분히 빠르고(≥ 임계) 최근 흐름의 60% 이상이면 vt
+     *       ② 최근 변위 속도가 vt 보다 빠르고 임계 이상이면 recent
+     *       ③ 그래도 느리면 peak 가 임계 이상일 때만 peak(멈칫 후 놓기 보정)
+     */
+    fun releaseVelocity(
+        vtVx: Float,
+        vtVy: Float,
+        recentVx: Float,
+        recentVy: Float,
+        peakVx: Float,
+        peakVy: Float,
+        thresholdPx: Float
+    ): FloatArray {
+        val vt = hypot(vtVx.toDouble(), vtVy.toDouble()).toFloat()
+        val recent = hypot(recentVx.toDouble(), recentVy.toDouble()).toFloat()
+        val peak = hypot(peakVx.toDouble(), peakVy.toDouble()).toFloat()
+        // ① VelocityTracker 가 믿을 만하다
+        if (vt >= thresholdPx && vt >= recent * 0.6f) return floatArrayOf(vtVx, vtVy)
+        // ② 최근 변위가 더 빠르고 임계 이상 — 멈칫으로 vt 가 죽은 경우를 구제
+        if (recent >= thresholdPx && recent >= vt) return floatArrayOf(recentVx, recentVy)
+        // ③ 최근 구간에서 가장 빨랐던 방향 — 짧게 멈칫한 뒤 놓은 던지기
+        if (peak >= thresholdPx && peak >= vt) return floatArrayOf(peakVx, peakVy)
+        return floatArrayOf(vtVx, vtVy)
+    }
+
+    /** 비행 시간(초) — 이동 거리 / 속도(기준 속도 이상), 0.10~0.24초로 보정(v1.5.1). */
     fun flightDuration(distancePx: Float, speedPxPerSec: Float): Float {
         if (distancePx <= 0.01f) return 0f
         val speed = maxOf(speedPxPerSec, FLIGHT_REF_SPEED_PX_S)
@@ -254,13 +301,13 @@ object DockEdgeGeometry {
     fun flightX(startX: Float, targetX: Float, progress: Float): Float = startX + (targetX - startX) * progress
     fun flightY(startY: Float, targetY: Float, progress: Float): Float = startY + (targetY - startY) * progress
 
-    /** 착지 가장자리에서 벽 접촉점(px) — 비행 실크 라인 끝·웹 앵커. */
+    /** 착지 가장자리에서 벽 접촉점(px) — 비행 실크 라인 끝·웹 앵커. 벽 = 캔버스 경계 그 자체(v1.5.1). */
     fun wallContact(edge: DockEdge, centerX: Float, centerY: Float, bounds: DockBounds): Pair<Float, Float> =
         when (edge) {
             DockEdge.LEFT -> 0f to centerY
             DockEdge.RIGHT -> bounds.screenW to centerY
-            DockEdge.TOP -> centerX to bounds.topSafePx
-            DockEdge.BOTTOM -> centerX to (bounds.screenH - bounds.bottomSafePx)
+            DockEdge.TOP -> centerX to 0f
+            DockEdge.BOTTOM -> centerX to bounds.screenH
         }
 
     /** 화면 가장자리별 직선 거리(px) — 테스트·디버그용. */

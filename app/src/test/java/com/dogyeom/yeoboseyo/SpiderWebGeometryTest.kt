@@ -10,7 +10,7 @@ import kotlin.math.hypot
 
 /**
  * v1.3.0 → v1.5.0 드래그 거미 웹 변신 — 순수 기하·커브 테스트.
- *  - 변신 진행도(드래그 거리 / (R·2.2) smoothstep), 웹 알파(최대 0.96), 페이드아웃·모핑 복귀 커브
+ *  - 변신 진행도(드래그 거리 / (R·1.6) smoothstep), 웹 알파(최대 0.96), 페이드아웃·모핑 복귀 커브
  *  - 회전 목표 각도(atan2 − 90° — 타란툴라는 눈이 아래(+Y)를 보므로), 최단 경로 low-pass 스무딩
  *  - 방사선 12가닥 · 오목 나선 8겹 비율, 장력 quadratic 제어점
  */
@@ -21,11 +21,12 @@ class SpiderWebGeometryTest {
     // ── 진행도 · 알파 ─────────────────────────────────────
 
     @Test
-    fun `drag progress is zero at start and reaches one at 2 point 2 radii`() {
+    fun `drag progress is zero at start and reaches one at 1 point 6 radii`() {
         assertEquals(0f, SpiderWebGeometry.dragProgress(0f, r), 1e-6f)
         assertEquals(0f, SpiderWebGeometry.dragProgress(-10f, r), 1e-6f)
         val span = r * SpiderWebGeometry.DRAG_SPAN_FACTOR
-        assertEquals(2.2f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
+        // v1.5.1: 2.2 → 1.6 — 끌면 더 빨리 거미로 변신
+        assertEquals(1.6f, SpiderWebGeometry.DRAG_SPAN_FACTOR, 1e-6f)
         assertEquals(0.5f, SpiderWebGeometry.dragProgress(span * 0.5f, r), 1e-4f)
         assertEquals(1f, SpiderWebGeometry.dragProgress(span, r), 1e-6f)
         assertEquals(1f, SpiderWebGeometry.dragProgress(span * 3f, r), 1e-6f)

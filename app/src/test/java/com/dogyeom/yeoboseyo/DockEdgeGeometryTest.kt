@@ -2,6 +2,7 @@ package com.dogyeom.yeoboseyo
 
 import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.DockEdgeGeometry
+import com.dogyeom.yeoboseyo.core.DockWall
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,9 +12,11 @@ import org.junit.Test
 import kotlin.math.hypot
 
 /**
- * v1.5.0 4방향 화면 가장자리 도킹 + 던진 방향(ray-to-edge) 착지 예측 — 순수 기하 테스트.
- *  - 화면 1080×2340px, 밀도 3, 버블 반지름 50px, 상단 안전 여백 120px, 하단 안전 여백 120px
- *  - 좌우 세로 범위: 56dp(168px)~하단 96dp(288px) 예약
+ * v1.5.0 → v1.5.1 4방향 화면 가장자리 도킹 + 던진 방향(ray-to-edge) 착지 예측 — 순수 기하 테스트.
+ *  - 좌표계는 오버레이 캔버스(콘텐츠 프레임) 그대로: 1080×2340px, 밀도 3, 버블 반지름 50px
+ *  - 벽 = 캔버스 경계 그 자체(좌 0 · 우 1080 · 상 0 · 하 2340). 상태바·내비게이션 바 여백은 기하에 더하지 않는다.
+ *  - 좌우 벽 세로 허용 범위: 상단 56dp(168px)·하단 96dp(288px) 예약(둘 다 1.92R=96px 보다 크다)
+ *  - 상하 벽 가로 허용 범위: 물방울 어깨 반폭 1.92R(96px) 안쪽 → [96, 984]
  */
 class DockEdgeGeometryTest {
 
@@ -21,14 +24,10 @@ class DockEdgeGeometryTest {
     private val sw = 1080f
     private val sh = 2340f
     private val r = 50f
-    private val topSafe = 120f
-    private val bottomSafe = 120f
     private val bounds = DockEdgeGeometry.bounds(
         radiusPx = r,
         screenW = sw,
         screenH = sh,
-        topSafePx = topSafe,
-        bottomSafePx = bottomSafe,
         density = density,
         sideTopMarginPx = 56f * density,
         sideBottomMarginPx = 96f * density,
@@ -36,23 +35,26 @@ class DockEdgeGeometryTest {
     )
 
     @Test
-    fun `bounds put docked centers at 0 point 92 radius and top and bottom safety lines`() {
+    fun `bounds put docked centers at 0 point 92 radius from the canvas edges`() {
         val docked = MetaballGeometry.dockCenterDistancePx(r)
         assertEquals(0.92f * r, docked, 1e-4f)
+        // 벽 = 캔버스 경계 0 / W / 0 / H
         assertEquals(docked, bounds.minCenterX, 1e-4f)
         assertEquals(sw - docked, bounds.maxCenterX, 1e-4f)
-        assertEquals(topSafe + docked, bounds.minCenterY, 1e-4f)
-        assertEquals(sh - bottomSafe - docked, bounds.maxCenterY, 1e-4f)
-        // 좌우 벽 세로 허용 범위와 상하 벽 가로 허용 범위
+        assertEquals(docked, bounds.minCenterY, 1e-4f)
+        assertEquals(sh - docked, bounds.maxCenterY, 1e-4f)
+        // 상·하 물방울의 평평한 어깨(1.92R)가 좌우 모서리에서 잘리지 않도록 안쪽으로 클램핑
+        assertEquals(1.92f * r, bounds.dropShoulderPx, 1e-4f)
+        assertEquals(1.92f * r, bounds.sideMinCenterX, 1e-4f)
+        assertEquals(sw - 1.92f * r, bounds.sideMaxCenterX, 1e-4f)
+        // 좌우 벽 세로 허용 범위
         assertEquals(56f * density + r, bounds.sideMinCenterY, 1e-4f)
         assertEquals(sh - 96f * density - r, bounds.sideMaxCenterY, 1e-4f)
-        assertEquals(r, bounds.sideMinCenterX, 1e-4f)
-        assertEquals(sw - r, bounds.sideMaxCenterX, 1e-4f)
         assertEquals(4f, bounds.insetPx, 1e-4f) // 0.08R
     }
 
     @Test
-    fun `nearest edge picks the closest of the four screen edges`() {
+    fun `nearest edge picks the closest of the four canvas edges`() {
         assertEquals(DockEdge.LEFT, DockEdgeGeometry.nearestEdge(100f, 1000f, bounds))
         assertEquals(DockEdge.RIGHT, DockEdgeGeometry.nearestEdge(1000f, 1000f, bounds))
         assertEquals(DockEdge.TOP, DockEdgeGeometry.nearestEdge(540f, 300f, bounds))
@@ -60,27 +62,29 @@ class DockEdgeGeometryTest {
         // 정확한 중앙은 기존 규칙처럼 오른쪽(가로 우선)
         assertEquals(DockEdge.RIGHT, DockEdgeGeometry.nearestEdge(540f, 1170f, bounds))
         // 상단/하단이 좌우보다 확실히 가까우면 위·아래
-        assertEquals(DockEdge.TOP, DockEdgeGeometry.nearestEdge(900f, 200f, bounds))
-        assertEquals(DockEdge.BOTTOM, DockEdgeGeometry.nearestEdge(200f, 2150f, bounds))
+        assertEquals(DockEdge.TOP, DockEdgeGeometry.nearestEdge(700f, 120f, bounds))
+        assertEquals(DockEdge.BOTTOM, DockEdgeGeometry.nearestEdge(200f, 2220f, bounds))
     }
 
     @Test
-    fun `weak release below 420 dp per second snaps to the nearest edge with safety insets`() {
-        // 위쪽 가장자리 — 기준선 topSafe(120) − inset(4) = 116, 중심 = topSafe + 0.92R
+    fun `weak release below 180 dp per second snaps to the nearest edge flush with the canvas edge`() {
+        // 위쪽 가장자리 — 벽은 캔버스 최상단 y=0, 중심 = 0.92R, 창 좌상단 y = 0.92R − R = −0.08R
         val top = DockEdgeGeometry.predictLanding(bounds, 540f, 300f, 0f, 0f)
         assertEquals(DockEdge.TOP, top.edge)
         assertFalse(top.flung)
-        assertEquals(topSafe - bounds.insetPx, top.windowY, 1e-3f)
+        assertEquals(-bounds.insetPx, top.windowY, 1e-3f)
         assertEquals(540f - r, top.windowX, 1e-3f)
-        assertEquals(topSafe + 0.92f * r, top.centerY, 1e-3f)
+        assertEquals(0.92f * r, top.centerY, 1e-3f)
+        // 평평한 윗변(벽)은 캔버스 y = 0, 물방울 볼록한 끝은 centerY + R = 1.92R — 허공에 뜨지 않는다
+        assertEquals(1.92f * r, top.centerY + r, 1e-3f)
 
-        // 아래쪽 가장자리 — 화면 아래 bottomSafe(120) 위
+        // 아래쪽 가장자리 — 벽은 캔버스 최하단 y=sh, 중심 = sh − 0.92R
         val bottom = DockEdgeGeometry.predictLanding(bounds, 540f, 2000f, 0f, 0f)
         assertEquals(DockEdge.BOTTOM, bottom.edge)
-        assertEquals(sh - bottomSafe - 2f * r + bounds.insetPx, bottom.windowY, 1e-3f)
-        assertEquals(sh - bottomSafe - 0.92f * r, bottom.centerY, 1e-3f)
-        // 도킹은 벽 안쪽으로 0.08R(inset) 만큼 살짝 파고들 뿐, 안전 여백 선을 넘지 않는다
-        assertTrue("하단 창은 내비게이션 바 안전 여백 선 위", bottom.windowY + 2f * r <= sh - bottomSafe + bounds.insetPx + 1e-3f)
+        assertEquals(sh - 0.92f * r, bottom.centerY, 1e-3f)
+        assertEquals(sh - 2f * r + bounds.insetPx, bottom.windowY, 1e-3f)
+        // 평평한 아랫변(벽)은 캔버스 최하단 y = sh(= 내비게이션 바 바로 위), 볼록한 끝 = sh − 1.92R
+        assertEquals(sh - 1.92f * r, bottom.centerY - r, 1e-3f)
 
         // 좌우 가장자리 — 기존 0.92R 도킹 그대로
         val left = DockEdgeGeometry.predictLanding(bounds, 100f, 1000f, 0f, 0f)
@@ -93,32 +97,31 @@ class DockEdgeGeometryTest {
     }
 
     @Test
-    fun `top and bottom landing clamps along the edge into the safe area`() {
-        // 꼭짓점 가까이에서 위쪽 벽이 더 가까우면 — 가로 허용 범위 [R, sw−R] 로 클램핑
-        val topLeft = DockEdgeGeometry.predictLanding(bounds, 20f, 130f, 0f, 0f)
+    fun `top and bottom landing clamps along the edge so the drop shoulders never clip`() {
+        // 왼쪽 위 모서리 가까이에서 위쪽 벽이 더 가까우면 — 가로 허용 범위 [1.92R, sw−1.92R] 로 클램핑
+        val topLeft = DockEdgeGeometry.predictLanding(bounds, 80f, 60f, 0f, 0f)
         assertEquals(DockEdge.TOP, topLeft.edge)
         assertEquals(bounds.sideMinCenterX, topLeft.centerX, 1e-3f)
-        assertEquals(0f, topLeft.windowX, 1e-3f)
-        val topRight = DockEdgeGeometry.predictLanding(bounds, 1060f, 130f, 0f, 0f)
+        assertEquals(1.92f * r, topLeft.centerX, 1e-3f)
+        assertEquals(1.92f * r - r, topLeft.windowX, 1e-3f)
+        // 평평한 어깨 왼쪽 끝 = centerX − 1.92R = 0 (화면 밖으로 잘리지 않는다)
+        assertEquals(0f, topLeft.centerX - 1.92f * r, 1e-3f)
+
+        val topRight = DockEdgeGeometry.predictLanding(bounds, 1000f, 60f, 0f, 0f)
         assertEquals(DockEdge.TOP, topRight.edge)
         assertEquals(bounds.sideMaxCenterX, topRight.centerX, 1e-3f)
-        assertEquals(sw - 2f * r, topRight.windowX, 1e-3f)
+        assertEquals(sw - 1.92f * r - r, topRight.windowX, 1e-3f)
+        assertEquals(sw, topRight.centerX + 1.92f * r, 1e-3f)
 
-        val bottomLeft = DockEdgeGeometry.predictLanding(bounds, 20f, 2220f, 0f, 0f)
+        val bottomLeft = DockEdgeGeometry.predictLanding(bounds, 80f, 2310f, 0f, 0f)
         assertEquals(DockEdge.BOTTOM, bottomLeft.edge)
         assertEquals(bounds.sideMinCenterX, bottomLeft.centerX, 1e-3f)
-        assertEquals(0f, bottomLeft.windowX, 1e-3f)
         // 좌우 벽으로 갈 때는 세로 범위 [56dp+R, sh−96dp−R] 로 클램핑
-        val leftTop = DockEdgeGeometry.predictLanding(bounds, 100f, 10f, 0f, 0f)
-        // 위쪽이 더 가깝다 → TOP
-        assertEquals(DockEdge.TOP, leftTop.edge)
         val sideClamp = DockEdgeGeometry.predictLanding(bounds, 100f, 2010f, 0f, 0f)
         assertEquals(DockEdge.LEFT, sideClamp.edge)
         assertEquals(bounds.sideMaxCenterY, sideClamp.centerY, 1e-3f)
         assertEquals(bounds.sideMaxCenterY - r, sideClamp.windowY, 1e-3f)
-        // 창이 화면·안전 여백 밖으로 나가지 않는다
         assertTrue(sideClamp.windowY >= 0f)
-        assertTrue(topLeft.windowX >= 0f)
         assertTrue(topRight.windowX + 2f * r <= sw + 1e-3f)
     }
 
@@ -151,7 +154,7 @@ class DockEdgeGeometryTest {
         assertEquals(1170f + (540f - bounds.minCenterX), downLeft.centerY, 0.5f)
         assertTrue(downLeft.centerY > 1170f + 100f)
 
-        // 왼쪽 위로 → 왼쪽 벽 위
+        // 왼쪽 위로 → 왼쪽 벽 위 (y 는 세로 허용 범위 안으로)
         val upLeft = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, -2000f, -2000f)
         assertEquals(DockEdge.LEFT, upLeft.edge)
         assertEquals(1170f - (540f - bounds.minCenterX), upLeft.centerY, 0.5f)
@@ -185,16 +188,41 @@ class DockEdgeGeometryTest {
     }
 
     @Test
-    fun `fling threshold is 420 dp per second`() {
-        assertEquals(420f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
-        // 420dp/s = 1260px/s (밀도 3) 이상 → ray 착지
-        val flung = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -430f * density)
+    fun `fling threshold is lowered to 180 dp per second so light swipes keep their direction`() {
+        assertEquals(180f, DockEdgeGeometry.FLING_THRESHOLD_DP_S, 1e-6f)
+        // 180dp/s = 540px/s (밀도 3) 이상 → ray 착지
+        val flung = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -190f * density)
         assertEquals(DockEdge.TOP, flung.edge)
         assertTrue(flung.flung)
-        // 그 아래(419dp/s)는 가까운 가장자리 스냅 — 중앙에서는 기존처럼 오른쪽
-        val weak = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -419f * density)
+        // 일상적인 가벼운 스와이프(250dp/s = 750px/s)도 이제 던진 방향으로 간다 — 예전 420dp/s 컷이면 nearest(RIGHT) 로 샜다
+        val light = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 250f * density, -250f * density)
+        assertTrue(light.flung)
+        assertEquals(DockEdge.RIGHT, light.edge) // 45° 오른쪽 위 → 오른쪽 벽이 먼저
+        // 그 아래(170dp/s)는 가까운 가장자리 스냅 — 중앙에서는 기존처럼 오른쪽
+        val weak = DockEdgeGeometry.predictLanding(bounds, 540f, 1170f, 0f, -170f * density)
         assertFalse(weak.flung)
         assertEquals(DockEdge.RIGHT, weak.edge)
+    }
+
+    @Test
+    fun `release velocity keeps the intended direction when the finger hesitates right before lifting`() {
+        val thr = 180f * density // 540px/s
+        // ① VelocityTracker 가 임계 이상이고 최근 흐름과 일치 → vt 그대로
+        val a = DockEdgeGeometry.releaseVelocity(900f, -700f, 800f, -650f, 1000f, -800f, thr)
+        assertEquals(900f, a[0], 1e-3f)
+        assertEquals(-700f, a[1], 1e-3f)
+        // ② 멈칫으로 vt 가 죽었다(50px/s) → 최근 100ms 변위(700, -500) 사용
+        val b = DockEdgeGeometry.releaseVelocity(50f, -20f, 700f, -500f, 1200f, -900f, thr)
+        assertEquals(700f, b[0], 1e-3f)
+        assertEquals(-500f, b[1], 1e-3f)
+        // ③ 최근 변위까지 느리면 마지막으로 빨랐던 피크 방향 사용
+        val c = DockEdgeGeometry.releaseVelocity(30f, 10f, 120f, -80f, 1000f, -800f, thr)
+        assertEquals(1000f, c[0], 1e-3f)
+        assertEquals(-800f, c[1], 1e-3f)
+        // ④ 모두 임계 미만이면 vt 그대로(던지기 아님 → nearestEdge)
+        val d = DockEdgeGeometry.releaseVelocity(100f, 0f, 200f, 0f, 300f, 0f, thr)
+        assertEquals(100f, d[0], 1e-3f)
+        assertEquals(0f, d[1], 1e-3f)
     }
 
     @Test
@@ -204,7 +232,7 @@ class DockEdgeGeometryTest {
         assertEquals(DockEdge.RIGHT, hit!!.edge)
         assertEquals(bounds.maxCenterX, hit.x, 1e-2f)
         assertTrue(hit.distancePx > 0f)
-        // 반직선은 시작점에서 가장 먼저 만나는 변 — 왼쪽/위 모두 후보지만 오른쪽이 가깝다
+        // 반직선은 시작점에서 가장 먼저 만나는 변 — 왼쪽/위 모두 후보지만 위가 가깝다
         val leftTop = DockEdgeGeometry.rayHit(540f, 300f, -1f, -1f, bounds)
         assertEquals(DockEdge.TOP, leftTop!!.edge)
         // 속도 0 이면 교차 없음
@@ -259,61 +287,63 @@ class DockEdgeGeometryTest {
     }
 
     @Test
-    fun `flight duration scales with distance and is clamped to 0 point 14 to 0 point 42 seconds`() {
-        assertEquals(0.14f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
-        assertEquals(0.42f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
+    fun `flight duration is shortened to 0 point 10 through 0 point 24 seconds`() {
+        assertEquals(0.10f, DockEdgeGeometry.MIN_FLIGHT_SECONDS, 1e-6f)
+        assertEquals(0.24f, DockEdgeGeometry.MAX_FLIGHT_SECONDS, 1e-6f)
         assertEquals(0.2f, DockEdgeGeometry.flightDuration(600f, 3000f), 1e-4f)
-        assertEquals(0.14f, DockEdgeGeometry.flightDuration(100f, 10000f), 1e-4f)
-        assertEquals(0.42f, DockEdgeGeometry.flightDuration(2000f, 100f), 1e-4f)
+        assertEquals(0.10f, DockEdgeGeometry.flightDuration(100f, 10000f), 1e-4f)
+        assertEquals(0.24f, DockEdgeGeometry.flightDuration(2000f, 100f), 1e-4f)
         assertEquals(0f, DockEdgeGeometry.flightDuration(0f, 1000f), 1e-6f)
     }
 
     @Test
-    fun `wall contact anchors on the landed edge for silk and web`() {
+    fun `wall contact anchors on the landed canvas edge for silk and web`() {
         val left = DockEdgeGeometry.wallContact(DockEdge.LEFT, 46f, 1000f, bounds)
         assertEquals(0f, left.first, 1e-4f)
         assertEquals(1000f, left.second, 1e-4f)
         val right = DockEdgeGeometry.wallContact(DockEdge.RIGHT, 1034f, 1000f, bounds)
         assertEquals(sw, right.first, 1e-4f)
         assertEquals(1000f, right.second, 1e-4f)
-        val top = DockEdgeGeometry.wallContact(DockEdge.TOP, 600f, 166f, bounds)
+        val top = DockEdgeGeometry.wallContact(DockEdge.TOP, 600f, 46f, bounds)
         assertEquals(600f, top.first, 1e-4f)
-        assertEquals(topSafe, top.second, 1e-4f)
-        val bottom = DockEdgeGeometry.wallContact(DockEdge.BOTTOM, 600f, 2174f, bounds)
+        assertEquals(0f, top.second, 1e-4f)
+        val bottom = DockEdgeGeometry.wallContact(DockEdge.BOTTOM, 600f, 2294f, bounds)
         assertEquals(600f, bottom.first, 1e-4f)
-        assertEquals(sh - bottomSafe, bottom.second, 1e-4f)
+        assertEquals(sh, bottom.second, 1e-4f)
     }
 
     @Test
-    fun `top and bottom edges reuse the tangent arc blob anchored on the safety line`() {
-        // 상단 도킹: 중심 = topSafe + 0.92R → 벽까지 거리 0.92R, 접선 원호 물방울 그대로
+    fun `top and bottom edges reuse the tangent arc blob anchored on the canvas edge`() {
+        // 상단 도킹: 중심 = 0.92R → 벽(캔버스 y=0)까지 거리 0.92R, 접선 원호 물방울 그대로
         val topCx = 540f
-        val topCy = topSafe + 0.92f * r
-        val topBlob = MetaballGeometry.blobForEdge(
-            DockEdge.TOP, topCx, topCy, r, sw, sh, 0f, 1f, topSafe, bottomSafe
-        )
+        val topCy = 0.92f * r
+        val topBlob = MetaballGeometry.blobForEdge(DockEdge.TOP, topCx, topCy, r, sw, sh, 0f, 1f)
         assertEquals(0.92f * r, topBlob.filletRadiusPx, 0.01f)
         assertEquals(1.92f * r, topBlob.wallHalfPx, 0.01f)
         assertEquals(90f, topBlob.attachAngleDeg, 0.01f)
         assertEquals(-0.08f * r, topBlob.gapPx, 0.01f)
-        assertEquals(com.dogyeom.yeoboseyo.core.DockWall.LEFT, topBlob.wall)
+        assertEquals(DockWall.LEFT, topBlob.wall)
+        // 평평한 윗변(벽) = 캔버스 y 0(어깨 반폭 1.92R), 물방울 볼록한 끝 = 0.92R + R = 1.92R
+        assertEquals(1.92f * r, topBlob.wallHalfPx, 0.01f)
+        assertEquals(1.92f * r, topCy + r, 0.01f)
 
-        // 하단 도킹: 중심 = sh − bottomSafe − 0.92R
-        val botCy = sh - bottomSafe - 0.92f * r
-        val botBlob = MetaballGeometry.blobForEdge(
-            DockEdge.BOTTOM, topCx, botCy, r, sw, sh, 0f, 1f, topSafe, bottomSafe
-        )
+        // 하단 도킹: 중심 = sh − 0.92R → 벽(캔버스 y=sh)까지 거리 0.92R
+        val botCy = sh - 0.92f * r
+        val botBlob = MetaballGeometry.blobForEdge(DockEdge.BOTTOM, topCx, botCy, r, sw, sh, 0f, 1f)
         assertEquals(0.92f * r, botBlob.filletRadiusPx, 0.01f)
         assertEquals(1.92f * r, botBlob.wallHalfPx, 0.01f)
         assertEquals(90f, botBlob.attachAngleDeg, 0.01f)
         assertEquals(-0.08f * r, botBlob.gapPx, 0.01f)
+        // 볼록한 끝 = sh − 0.92R − R = sh − 1.92R, 평평한 아랫변(벽) = 캔버스 y sh
+        assertEquals(sh - 1.92f * r, botCy - r, 0.01f)
 
         // 좌·우 가장자리도 같은 값 — 기존 blob() 과 동치
-        val leftBlob = MetaballGeometry.blobForEdge(DockEdge.LEFT, 0.92f * r, 1000f, r, sw, sh, 0f, 1f, topSafe, bottomSafe)
-        assertEquals(MetaballGeometry.blob(0.92f * r, r, sw, com.dogyeom.yeoboseyo.core.DockWall.LEFT, 0f, 1f), leftBlob)
+        val leftBlob = MetaballGeometry.blobForEdge(DockEdge.LEFT, 0.92f * r, 1000f, r, sw, sh, 0f, 1f)
+        assertEquals(MetaballGeometry.blob(0.92f * r, r, sw, DockWall.LEFT, 0f, 1f), leftBlob)
         // gapToEdge / edgeFor 편의 함수
-        assertEquals(-0.08f * r, MetaballGeometry.gapToEdge(DockEdge.TOP, topCx, topCy, r, sw, sh, topSafe, bottomSafe), 0.01f)
-        assertEquals(DockEdge.TOP, MetaballGeometry.edgeFor(topCx, topCy, sw, sh, topSafe, bottomSafe))
-        assertEquals(DockEdge.BOTTOM, MetaballGeometry.edgeFor(topCx, botCy, sw, sh, topSafe, bottomSafe))
+        assertEquals(-0.08f * r, MetaballGeometry.gapToEdge(DockEdge.TOP, topCx, topCy, r, sw, sh), 0.01f)
+        assertEquals(-0.08f * r, MetaballGeometry.gapToEdge(DockEdge.BOTTOM, topCx, botCy, r, sw, sh), 0.01f)
+        assertEquals(DockEdge.TOP, MetaballGeometry.edgeFor(topCx, topCy, sw, sh))
+        assertEquals(DockEdge.BOTTOM, MetaballGeometry.edgeFor(topCx, botCy, sw, sh))
     }
 }

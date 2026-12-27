@@ -45,8 +45,11 @@ data class DockBlob(
  *    늘어나고, 간격이 버블 반지름의 [BRIDGE_SNAP_FACTOR] 배를 넘으면 '톡' 끊어진다.
  */
 object MetaballGeometry {
-    /** 액체 다리가 끊어지는 간격 = 버블 반지름 × 이 값 (벽 ~ 버블 가장자리 사이 간격 기준). */
-    const val BRIDGE_SNAP_FACTOR = 2.4f
+    /**
+     * 액체 다리가 끊어지는 간격 = 버블 반지름 × 이 값 (벽 ~ 버블 가장자리 사이 간격 기준).
+     * v1.5.1: 2.4 → 1.6 — 도킹 물방울에서 끌어떼는 구간을 짧고 똑 부러지게("쩍쩍 늘어지는 느낌" 제거).
+     */
+    const val BRIDGE_SNAP_FACTOR = 1.6f
 
     /**
      * 도킹 시 버블 중심이 벽으로 파고드는 정도 — 중심 거리 `d = R·(1 - 0.08) = 0.92R`,
@@ -67,19 +70,20 @@ object MetaballGeometry {
     fun wallFor(centerX: Float, screenW: Float): DockWall =
         if (centerX < screenW / 2f) DockWall.LEFT else DockWall.RIGHT
 
-    /** v1.5.0: 4방향(좌·우·상·하) 중 현재 버블 중심에서 가장 가까운 화면 가장자리. */
+    /**
+     * v1.5.0 → v1.5.1: 4방향(좌·우·상·하) 중 현재 버블 중심에서 가장 가까운 가장자리.
+     * 좌표계는 오버레이 창(콘텐츠 프레임) 캔버스 그대로 — 벽은 x = 0 / screenW, y = 0 / screenH 에 딱 붙어 있다.
+     */
     fun edgeFor(
         centerX: Float,
         centerY: Float,
         screenW: Float,
-        screenH: Float,
-        topSafePx: Float = 0f,
-        bottomSafePx: Float = 0f
+        screenH: Float
     ): DockEdge {
         val dLeft = centerX
         val dRight = screenW - centerX
-        val dTop = centerY - topSafePx
-        val dBottom = (screenH - bottomSafePx) - centerY
+        val dTop = centerY
+        val dBottom = screenH - centerY
         var best = DockEdge.RIGHT
         var bestDist = dRight
         if (dLeft < bestDist) { best = DockEdge.LEFT; bestDist = dLeft }
@@ -88,33 +92,29 @@ object MetaballGeometry {
         return best
     }
 
-    /** v1.5.0: 가장자리까지의 거리(중심 → 벽 기준선, px). 상·하는 안전 여백을 기준선으로 본다. */
+    /** v1.5.0 → v1.5.1: 가장자리까지의 거리(중심 → 벽, px). 벽 = 캔버스 경계 0 / screenW / screenH. */
     fun distanceToEdge(
         edge: DockEdge,
         centerX: Float,
         centerY: Float,
         screenW: Float,
-        screenH: Float,
-        topSafePx: Float = 0f,
-        bottomSafePx: Float = 0f
+        screenH: Float
     ): Float = when (edge) {
         DockEdge.LEFT -> centerX
         DockEdge.RIGHT -> screenW - centerX
-        DockEdge.TOP -> centerY - topSafePx
-        DockEdge.BOTTOM -> (screenH - bottomSafePx) - centerY
+        DockEdge.TOP -> centerY
+        DockEdge.BOTTOM -> screenH - centerY
     }
 
-    /** v1.5.0: 가장자리에서 버블 가장자리까지의 간격(px). 도킹 상태면 [dockGapPx](음수)와 같다. */
+    /** v1.5.0 → v1.5.1: 가장자리에서 버블 가장자리까지의 간격(px). 도킹 상태면 [dockGapPx](음수)와 같다. */
     fun gapToEdge(
         edge: DockEdge,
         centerX: Float,
         centerY: Float,
         radius: Float,
         screenW: Float,
-        screenH: Float,
-        topSafePx: Float = 0f,
-        bottomSafePx: Float = 0f
-    ): Float = distanceToEdge(edge, centerX, centerY, screenW, screenH, topSafePx, bottomSafePx) - radius
+        screenH: Float
+    ): Float = distanceToEdge(edge, centerX, centerY, screenW, screenH) - radius
 
     /** 벽에서 버블 가장자리까지의 간격(px). 도킹 상태면 [dockGapPx](음수)와 같다. */
     fun gapToWall(centerX: Float, radius: Float, wall: DockWall, screenW: Float): Float =
@@ -181,10 +181,13 @@ object MetaballGeometry {
     }
 
     /**
-     * v1.5.0 4방향 도킹 물방울 — [edge] 가장자리 기준으로 [blobFromDistance] 를 계산한다.
-     *  - 상(TOP)·하(BOTTOM) 가장자리는 보기에서 캔버스를 ±90° 회전한 로컬 프레임(벽 = 로컬 x=0, 아래로 볼록)으로
+     * v1.5.0 → v1.5.1 4방향 도킹 물방울 — [edge] 가장자리 기준으로 [blobFromDistance] 를 계산한다.
+     *  - 상(TOP)·하(BOTTOM) 가장자리는 캔버스를 ±90° 회전한 로컬 프레임(벽 = 로컬 x=0, 아래로 볼록)으로
      *    그리므로, [DockBlob.wall] 은 로컬 벽 [DockWall.LEFT] 로 돌려준다.
-     *  - [topSafePx]·[bottomSafePx] 는 상·하 가장자리의 도킹 기준선(안전 여백)이다.
+     *  - v1.5.1: [screenW]·[screenH] 는 **오버레이 캔버스(콘텐츠 프레임) 크기**다. 벽은 캔버스 경계 그 자체
+     *    (좌 x=0 · 우 x=screenW · 상 y=0 · 하 y=screenH)라 도킹 물방울의 평평한 밑변이 화면/창 경계에 1px도
+     *    뜨지 않고 밀착한다. 상태바·내비게이션 바 안전 여백은 이 기하에 포함하지 않는다(창 자체가 이미
+     *    시스템 바 바깥의 콘텐츠 프레임이기 때문).
      */
     fun blobForEdge(
         edge: DockEdge,
@@ -194,11 +197,9 @@ object MetaballGeometry {
         screenW: Float,
         screenH: Float,
         stretch: Float,
-        fillet: Float = 1f,
-        topSafePx: Float = 0f,
-        bottomSafePx: Float = 0f
+        fillet: Float = 1f
     ): DockBlob {
-        val dRaw = distanceToEdge(edge, centerX, centerY, screenW, screenH, topSafePx, bottomSafePx)
+        val dRaw = distanceToEdge(edge, centerX, centerY, screenW, screenH)
         val wall = if (edge == DockEdge.RIGHT) DockWall.RIGHT else DockWall.LEFT
         return blobFromDistance(dRaw, radius, wall, stretch, fillet)
     }

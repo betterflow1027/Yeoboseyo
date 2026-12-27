@@ -51,10 +51,13 @@ class V150SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is 1 point 5 point 0 with version code 9`() {
+    fun `version is at least 1 point 5 point 0 with version code 9 or later`() {
+        // v1.5.1: 버전 고정 단언은 V151DockFixTest 가 담당한다(9/1.5.0 → 10/1.5.1)
         val g = gradle
-        assertTrue(g.contains("versionCode = 9"))
-        assertTrue(g.contains("versionName = \"1.5.0\""))
+        val code = Regex("versionCode\\s*=\\s*(\\d+)").find(g)?.groupValues?.get(1)?.toIntOrNull()
+        val name = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(g)?.groupValues?.get(1)
+        assertTrue("versionCode ≥ 9", (code ?: 0) >= 9)
+        assertTrue("versionName ≥ 1.5.0", name != null && name.startsWith("1.5."))
     }
 
     // ── ① 타란툴라 스킨 2종 + 설정 선택 ──────────────────────
@@ -304,9 +307,11 @@ class V150SourceContractTest {
         assertFalse("안드로이드 의존 없는 순수 기하", code.contains("android."))
         assertTrue(code.contains("enum class DockEdge {"))
         assertTrue(code.contains("LEFT, RIGHT, TOP, BOTTOM"))
-        assertTrue(code.contains("const val FLING_THRESHOLD_DP_S = 420f"))
-        assertTrue(code.contains("const val MIN_FLIGHT_SECONDS = 0.14f"))
-        assertTrue(code.contains("const val MAX_FLIGHT_SECONDS = 0.42f"))
+        // v1.5.1 손맛 튜닝: 420 → 180 dp/s · 비행 0.10~0.24초
+        assertTrue(code.contains("const val FLING_THRESHOLD_DP_S = 180f"))
+        assertTrue(code.contains("const val MIN_FLIGHT_SECONDS = 0.10f"))
+        assertTrue(code.contains("const val MAX_FLIGHT_SECONDS = 0.24f"))
+        assertTrue(code.contains("fun releaseVelocity("))
         assertTrue(code.contains("fun nearestEdge("))
         assertTrue(code.contains("fun rayHit("))
         assertTrue(code.contains("fun predictLanding("))
@@ -326,9 +331,10 @@ class V150SourceContractTest {
 
         val s = codeOnly(service)
         assertTrue(s.contains("private var dockEdge: DockEdge = DockEdge.RIGHT"))
-        assertTrue(s.contains("private fun topSafePx(): Int"))
-        assertTrue(s.contains("private fun bottomSafePx(): Int"))
-        assertTrue(s.contains("WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()"))
+        // v1.5.1: 상태바/내비 인셋을 도킹 벽 기준선으로 더하지 않고, 오버레이 프레임(캔버스) 크기로 계산한다
+        assertTrue(s.contains("private fun computeFrameSize(): Pair<Int, Int>"))
+        assertTrue(s.contains("private fun frameSize(): Pair<Int, Int>"))
+        assertTrue(s.contains("WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.navigationBars()"))
         assertTrue(s.contains("private fun dockBounds(radiusPx: Float): DockBounds"))
         assertTrue(s.contains("sideTopMarginPx = dp(TOP_MARGIN_DP).toFloat()"))
         assertTrue(s.contains("sideBottomMarginPx = dp(BOTTOM_RESERVED_DP).toFloat()"))
@@ -360,15 +366,19 @@ class V150SourceContractTest {
         val code = codeOnly(view)
         assertTrue(code.contains("var edge: DockEdge = DockEdge.RIGHT"))
         assertTrue(code.contains("fun setDock(edge: DockEdge, attached: Boolean, stretch: Float, fillet: Float)"))
-        assertTrue(code.contains("fun setEdgeInsets(topPx: Float, bottomPx: Float)"))
-        assertTrue(code.contains("MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet, topSafePx, bottomSafePx)"))
+        // v1.5.1: 벽 = 캔버스 경계 그 자체(0 / h) — 상태바·내비 인셋(topSafePx/bottomSafePx)을 더하지 않는다
+        assertTrue(code.contains("MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet)"))
+        assertFalse(code.contains("topSafePx"))
+        assertFalse(code.contains("bottomSafePx"))
         assertTrue(code.contains("private fun drawDockedDrop("))
         val drop = code.substring(code.indexOf("private fun drawDockedDrop("), code.indexOf("private fun buildDockedPath("))
         assertTrue("상단 도킹: +90° 회전 프레임", drop.contains("canvas.rotate(90f)"))
         assertTrue("하단 도킹: −90° 회전 프레임", drop.contains("canvas.rotate(-90f)"))
-        assertTrue(drop.contains("val lcx = centerY - topSafePx"))
-        assertTrue(drop.contains("val lcx = (h - bottomSafePx) - centerY"))
+        assertTrue(drop.contains("val lcx = centerY - wallY"))
+        assertTrue(drop.contains("val lcx = wallY - centerY"))
         assertTrue(drop.contains("buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)"))
+        // 펄스 아이콘은 상·하 도킹에서도 회전하지 않고 화면 기준 똑바로(수평)
+        assertTrue(drop.contains("drawPulseScreen("))
         // 같은 접선 원호 곡선을 좌표 인자로 재사용 — 이음새 0%
         assertTrue(code.contains("private fun buildDockedPath(path: Path, r: Float, blob: DockBlob, cx: Float, cy: Float, wv: Float, dockWall: DockWall)"))
     }

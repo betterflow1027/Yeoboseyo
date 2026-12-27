@@ -1,15 +1,46 @@
-# 여보세요 (Yeoboseyo) v1.5.0
+# 여보세요 (Yeoboseyo) v1.5.1
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.5.0` (`versionCode 9`)
+- 버전: `1.5.1` (`versionCode 10`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.5.1 변경 사항
+
+> v1.5.0 실기기 스크린샷 2장 제보 — **"좀 이상한뎅??"** (상단 `TOP` 도킹 물방울이 화면 맨 위가 아니라 아래 허공에 떠 있고, 하단 `BOTTOM` 도킹은 회전·클립·펄스가 깨져 검은 사각형 잔상처럼 잘림) + 실기기 테스트 후 **"생각보다 손맛이 떨어지는데?" → "보내는 방향으로 잘 안가.. 너무 쫀듯하기도 한거 같기도 하고"** — 를 모두 반영했습니다.
+
+### 1. 상·하 도킹 버그의 근본 원인과 수정 (`BubbleMetaballView.kt` · `FloatingBubbleService.kt` · `DockEdgeGeometry.kt` · `Metaball.kt`)
+- **근본 원인: 오버레이 창 좌표계와 화면 좌표계 불일치**
+  - `TYPE_APPLICATION_OVERLAY` 창(전체 화면 메타볼 캔버스·버블 터치 창)은 실제로는 **상태바(컷아웃 포함) 아래 ~ 내비게이션 바 위 "콘텐츠 프레임"** 에 배치된다(실기기 스크린샷 실측: 캔버스 y=0 이 상태바 바로 아래, 캔버스 맨 아래가 내비게이션 바 바로 위).
+  - v1.5.0 서비스는 **화면 전체 크기(currentWindowMetrics.bounds)** 로 도킹 경계를 잡고 거기에 다시 `topSafePx`(상태바+8dp)·`bottomSafePx`(내비 바+8dp)를 더했다. 캔버스 높이는 프레임 높이(`height`)인데 서비스의 `centerY` 는 화면 좌표라서:
+    - **TOP**: 캔버스 벽을 `topSafePx`(44dp)에 그린 데다 캔버스 원점이 이미 상태바 아래(≈40dp)여서 → 물방울이 화면 맨 위가 아니라 **약 84dp 아래 허공**에 떠 보였다.
+    - **BOTTOM**: `lcx = (h − bottomSafePx) − centerY` 가 음수(≈ −34dp)가 되어 "벽에서 0.15R"로 보정된 물방울이 **위쪽 벽에 거꾸로** 그려지고, 캔버스 아래 경계에서 잘려 검은 사각형 잔상처럼 보였다. 펄스 아이콘도 같은 음수 좌표를 따라가 반쪽만 보였다. (안전 여백을 내비 바 높이만큼 이중 차감해 애초에 내비 바 위 ~96dp 허공에 떠 있었다)
+    - **펄스 아이콘 회전**: 상·하 도킹은 캔버스를 ±90° 회전해 그렸기 때문에 아이콘까지 90° 돌아가 있었다.
+- **수정**
+  - 서비스: 도킹 기하를 **오버레이 캔버스(콘텐츠 프레임) 좌표계**로 통일 — `computeFrameSize()`(statusBars ∪ displayCutout ∪ navigationBars 인셋을 뺀 크기, API 30 미만은 상태바·내비 dimen 폴백) + 캔버스 `onSizeChanged` 콜백(`onOverlaySizeChanged`)으로 실제 배치 크기를 1:1 기준으로 삼는다. 화면 회전 시 다시 잰다.
+  - `DockEdgeGeometry.bounds` · `MetaballGeometry.blobForEdge/edgeFor/gapToEdge` 에서 상태바·내비 인셋을 **제거**하고 벽을 캔버스 경계 그 자체(좌 0 · 우 W · 상 0 · 하 H)로 둔다. 상·하 착지의 가로 클램핑은 물방울 어깨 반폭 `1.92R` 안쪽 → 좌우 모서리에서도 잘리지 않는다.
+  - `BubbleMetaballView.drawDockedDrop`: TOP 은 캔버스 y=0(`lcx = centerY`), BOTTOM 은 캔버스 y=h(`lcx = h − centerY`)에 벽을 그려 평평한 변이 캔버스 경계에 1px도 뜨지 않게 밀착.
+  - 상·하 도킹의 **펄스 아이콘은 회전하지 않고 화면 기준 똑바로(수평)** 벽에서 살짝 안쪽(0.06R)의 벌브 중앙에 그린다(`drawPulseScreen`). 착지 스쿼시도 벽 선을 축으로 화면 축에 맞게 적용.
+  - 웹 앵커·로밍 안전영역·다이얼 레이아웃·터치 창 클램핑도 같은 프레임 좌표계로 정리.
+
+### 2. 손맛 튜닝 — "보내는 방향으로 잘 안 가" · "너무 쫀득" (`DockEdgeGeometry.kt` · `ReleaseVelocity.kt` 신규 · `FloatingBubbleService.kt` · `SpiderWeb.kt`)
+- **던지기 임계 420 → 180dp/s**: 일상적인 가벼운 스와이프(200~380dp/s)도 대부분 velocity 방향 ray 가 처음 만나는 벽으로 날아간다(180dp/s 미만은 가장 가까운 벽).
+- **떼기 직전 멈칫 보정 (`ReleaseVelocityTracker`)**: `VelocityTracker.computeCurrentVelocity(1000, maxVel)` 값이 작아도 최근 100ms 변위 속도 · 최근 120ms 프레임 피크 방향을 함께 보고, 임계 이상인 후보 중 의도한 방향 벡터를 고른다(200ms 넘게 완전히 멈춰 놓으면 던지기 아님).
+- **민첩한 추종**: 거미 오프셋 low-pass `20 → 38/s`, 방향 `10 → 24/s`, 회전 `14 → 24/s`, 복귀 `16 → 28/s` — 손가락과 찰떡처럼 경쾌하게 따라붙는다.
+- **비행 0.14~0.42 → 0.10~0.24초**: 휙! 하고 빠릿하게 붙는다. 착지 순간 `vibrateLand()` — 14ms·진폭 140의 가볍고 똑똑한 1틱.
+- **detach 를 짧고 똑 부러지게**: 액체 다리 끊김 `2.4R → 1.6R`(`BRIDGE_SNAP_FACTOR`), 거미 변신 진행도 기준 거리 `2.2R → 1.6R`(`DRAG_SPAN_FACTOR`).
+
+### 3. 검증
+- 4방향 실제 수식 미리보기 4컷: `/workspace/tmp/yeoboseyo-v151-dock-preview.png` — LEFT/RIGHT/TOP/BOTTOM 각각 캔버스 경계선(파란 선)에 평평한 변이 밀착, TOP 은 상태바 바로 아래·BOTTOM 은 내비 바 바로 위, 펄스 아이콘 수평·중앙, 클립 0.
+- 단위 테스트 **277건 전부 통과** (v1.5.0 266건 + `DockEdgeGeometryTest` +1 + 신규 `V151DockFixTest` 10건) · `lintRelease` **오류 0건**(경고 14건)
+- 버전 `1.5.1` (`versionCode 10`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`)
+- APK: `Yeoboseyo-v1.5.1.apk` — **1,691,547 bytes**, SHA-256 `713dd062eb17db69f5a28e73e39a8b6173b1780d216204b1e0ed718c51b756c0`
 
 ## v1.5.0 변경 사항
 
@@ -391,25 +422,28 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **266건 전부 통과** (v1.4.0 214건 + **v1.5.0 신규 52건** — `SpiderGaitTest` 8 · `SpiderRoamControllerTest` 7 · `DockEdgeGeometryTest` 12 · `DockEdgeDialTest` 6 · `SettingsV150CodecTest` 6 · `V150SourceContractTest` 13)
-  - v1.5.0 신규: `SpiderGaitTest` 8(거리 비례 walkPhase 누적·정지 유지·22rad/s 제한 · 스쿼시 +6.5%/−5.5% · 틸트 10° · 바운스 1.6dp · 속도 비례 에너지 low-pass · 1.5Hz 호흡 맥동 · 0.35초 발자국 알파 · FootprintTrail 간격/최대 3개/수명/clear) ·
-    `SpiderRoamControllerTest` 7(먹잇감 3~4마리 안전 영역 · 45~65dp/s 로 가장 가까운 먹잇감에 다가가 포획·팝업 · EATING 뒤 1.2~2.5초 휴식 후 다음 먹잇감·보충 · 1분 내내 안전 영역 유지 · pause/resume · stop 리셋 · 시작 클램핑) ·
-    `DockEdgeGeometryTest` 12(도킹 사각형 0.92R·상하 안전선 · 네 가장자리 최단 판정 · 약한 드롭 스냅+안전 인셋+엣지 클램핑 · 우상향/좌하향 대각선 ray 교차 · 수평/수직 ray · 420dp/s 임계값 · rayHit 경계 · ease-out cubic 직선 보간(x·y 함께) · 비행 시간 0.14~0.42초 · 벽 접점 · 상하 blobForEdge 접선 원호) ·
-    `DockEdgeDialTest` 6(4방향 다이얼 펼침 · 상→DOWN/하→UP 각도·좌우 반원 · 상하 팬 화면 안 · 닫기 ✕·산책 미니 버튼 4방향×2~12개 칩·버블·서로 겹침 0% · 반대 방향 배치 · 선택 배지 비겹침) ·
-    `SettingsV150CodecTest` 6(기본 레드니·산책 OFF · 14/15번째 필드 인코딩 · 왕복 · v1.4.0 13필드 하위호환 · 잘못된 스킨/값 폴백 · 기본 왕복) ·
-    `V150SourceContractTest` 13(버전 9/1.5.0 · 타란툴라 스킨 PNG 2장 512×512 RGBA · 스킨 선택 칩·뷰 로드 · 눈 방향 −90° · SpiderGait 순수 상수 · 뷰 걷기 변환·발자국 순서 · 더 짙은 웹 0.96/2.0/1.2/0.68 · 산책 상태머신 순수 스펙 · 서비스 산책 시작/종료/드래그 우선/터치박스 추적/웹 0.50/배지 숨김 · 알림 산책 켜기/끄기 액션 · 다이얼 32dp 미니 버튼 · DockEdgeGeometry·Metaball 4방향·서비스 직선 비행·dockEdge 저장 · 상하 도킹 회전 프레임 재사용)
-  - v1.4.0 (214건 기준): `SpiderOffsetTest` 6 · `SpiderPreyGameTest` 9 · `V140SourceContractTest` 13 · `SpiderWebGeometryTest` 20 · `SettingsV130CodecTest` 7 · `RadialDialV130Test` 7 · `V130SourceContractTest` 12 · `MetaballGeometryTest` 14 · `BubblePhysicsTest` 11 · `HoldToSettingsGestureTest` 8 · `SettingsV12CodecTest` 7 · `ColorPickerOpsTest` 5 · `V12SourceContractTest` 9 · `V121SourceContractTest` 5 · 기타 65건
-- Android Lint release: **오류 0건** (경고 16건 — 기존 범주 + `status_bar_height` 인셋 안내 1건 · 미사용 `ic_bubble_spider.png` 1건)
-- 릴리스 APK: `Yeoboseyo-v1.5.0.apk` (**1,691,547 bytes**, 약 1.69MB)
-  - SHA-256 `c4a58f82dc883c9ee69b4ff809eec962ccc3ae281144ac2e87537197d56d6179`
+- JVM 단위 테스트 **277건 전부 통과** (v1.5.0 266건 → v1.5.1 277건: `DockEdgeGeometryTest` 12→13 · 신규 `V151DockFixTest` 10)
+  - v1.5.1 신규 `V151DockFixTest` 10: 4방향 `blobForEdge` 물방울 평평한 변이 캔버스 경계(0/W/0/H)에 정확히 밀착 · TOP/BOTTOM 외곽선 대칭·유한·클립 없음 · 상·하 펄스 아이콘 수평·벌브 중앙(캔버스 안) · 프레임 경계 도킹(상태바·내비 여백 0) · 손맛 상수(180dp/s·0.10~0.24초·1.6R·38/24/24/s) · `ReleaseVelocityTracker` 멈칫 보정·정지 후 놓기·상한 · 버전 10/1.5.1 · 뷰 소스 계약(벽=캔버스 경계·`drawPulseScreen`) · 서비스 소스 계약(`computeFrameSize`·`vibrateLand`) · 코어 상수 계약
+  - `DockEdgeGeometryTest` 13: 캔버스 경계 기준 도킹 경계 · 네 가장자리 최단 판정 · 약한 드롭 스냅(벽 밀착) · 상하 엣지 클램핑(1.92R 어깨 보호) · 대각선 ray 교차 · 수평/수직 ray · 180dp/s 임계값+멈칫 보정 규칙 · rayHit · ease-out cubic 직선 보간 · 비행 0.10~0.24초 · 벽 접점(0/H) · 상하 blobForEdge
+  - 기존 v1.5.0 266건 중 **v1.5.1 이 의도적으로 바꾼 단언만 갱신**: `V150SourceContractTest`(버전 유연화·180dp/s·0.10/0.24초·프레임 좌표계·벽=캔버스 경계), `V140SourceContractTest` 버전(10/1.5.1), `V130SourceContractTest` DRAG_SPAN 2.2→1.6·프레임 좌표계 웹 앵커, `V121SourceContractTest` BRIDGE_SNAP 2.4→1.6, `V12SourceContractTest` 착지 햅틱 `vibrateLand()`, `MetaballGeometryTest` 끊김 1.6R, `SpiderWebGeometryTest` 진행도 1.6R
+- Android Lint release: **오류 0건** (경고 14건 — 기존 범주)
+- 릴리스 APK: `Yeoboseyo-v1.5.1.apk` (**1,691,547 bytes**, 약 1.69MB)
+  - SHA-256 `713dd062eb17db69f5a28e73e39a8b6173b1780d216204b1e0ed718c51b756c0`
   - 서명: `apksigner verify` 통과(v2), 인증서 `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
-    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.4.0 과 동일 → 덮어쓰기 업데이트 가능)
+    (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.5.0 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
-- 빌드 로그: `/workspace/tmp/yeoboseyo-v150-test.log`, `/workspace/tmp/yeoboseyo-v150-lint.log`, `/workspace/tmp/yeoboseyo-v150-assemble.log`
-- 미리보기: `/workspace/tmp/yeoboseyo-v150-preview.png` (레드니 + 짙은 웹 + 눈 방향 / 사파이어 블루 + 아장아장 걷기 + 발자국 / 혼자 산책 모드 3컷) · 이전 `/workspace/tmp/yeoboseyo-v140-preview.png` — 검증용 Python 미리보기, 앱에는 포함되지 않음
-- 이전 v1.4.0 기준: 214건 전부 통과 · lint 경고 13건 · `Yeoboseyo-v1.4.0.apk` 1,306,611 bytes · SHA-256 `8a416d5b41d07f218b0e6648d3587a9c17042ac1e148bc9f487cfedc0b22605d`
+- 빌드 로그: `/workspace/tmp/yeoboseyo-v151-test.log`, `/workspace/tmp/yeoboseyo-v151-lint.log`, `/workspace/tmp/yeoboseyo-v151-assemble.log`
+- 미리보기: `/workspace/tmp/yeoboseyo-v151-dock-preview.png` (LEFT/RIGHT/TOP/BOTTOM 4컷 — 실제 수식 + Canvas 변환 그대로, 파란 선 = 오버레이 캔버스 경계) · 이전 `/workspace/tmp/yeoboseyo-v150-preview.png` — 검증용 Python 미리보기, 앱에는 포함되지 않음
+- 이전 v1.5.0 기준: 266건 전부 통과 · lint 경고 16건 · `Yeoboseyo-v1.5.0.apk` 1,691,547 bytes · SHA-256 `c4a58f82dc883c9ee69b4ff809eec962ccc3ae281144ac2e87537197d56d6179`
 
 ## 설치 후 실기기에서 확인할 것
+
+### v1.5.1 확인 항목 (최우선)
+- **상단(TOP) 도킹**: 버블을 위로 던지거나 끌어 위쪽 가장자리에 붙이면 → 물방울의 **평평한 윗변이 상태바(펀치홀) 바로 아래**에 찰싹 붙고(아래 허공에 뜨지 않음) 아래로 볼록한 물방울이 완전하게 보이는지, 펄스 아이콘이 **똑바로 수평**으로 가운데에 있는지 확인합니다.
+- **하단(BOTTOM) 도킹**: 아래로 던지면 → 물방울의 **평평한 아랫변이 내비게이션 바 바로 위**에 찰싹 붙고 위로 볼록한 물방울이 잘리거나 검은 사각형 잔상 없이 완전하게 보이는지, 펄스 아이콘이 수평·중앙인지 확인합니다.
+- **4방향 대칭**: LEFT/RIGHT 도킹은 기존과 똑같이 보이는지, 상·하 도킹을 화면 좌우 모서리 가까이 붙여도 물방울 어깨가 잘리지 않는지 확인합니다.
+- **손맛**: 가볍게 휙 던져도(약 180dp/s 이상) **던진 방향의 벽**으로 날아가는지, 떼기 직전 아주 살짝 멈칫해도 방향이 유지되는지, 날아가는 시간이 짧고 경쾌하며(0.10~0.24초) 벽에 붙을 때 가볍고 짧은 1틱 진동이 오는지, 거미가 손가락을 훨씬 민첩하게 따라오는지, 물방울을 끌어떼는 거리(1.6R)가 예전(2.4R)보다 짧고 똑 부러지는지 확인합니다.
+- **회전·산책·다이얼**: 화면 회전 후에도 상·하 도킹이 경계에 붙는지, 혼자 산책 모드·부채꼴 다이얼이 상·하 도킹에서도 화면 밖으로 나가지 않는지 확인합니다.
 
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 

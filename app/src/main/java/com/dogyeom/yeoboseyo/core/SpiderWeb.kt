@@ -26,8 +26,8 @@ import kotlin.math.sin
  */
 object SpiderWebGeometry {
 
-    /** 변신 진행도 기준 거리 = 버블 반지름 × 이 값 (dragDist / (R · 2.2)). */
-    const val DRAG_SPAN_FACTOR = 2.2f
+    /** 변신 진행도 기준 거리 = 버블 반지름 × 이 값 (dragDist / (R · 1.6)) — v1.5.1: 2.2 → 1.6, 끌면 더 빨리 거미로 변신. */
+    const val DRAG_SPAN_FACTOR = 1.6f
 
     /** 거미 웹 최대 알파 (v1.5.0: 0.85 → 0.96 — "거미줄 조금만 더 짙게"). */
     const val WEB_MAX_ALPHA = 0.96f
@@ -53,8 +53,8 @@ object SpiderWebGeometry {
     /** 착지 순간 거미 → 물방울+펄스로 모핑 복귀하는 시간(초). */
     const val MORPH_BACK_SECONDS = 0.16f
 
-    /** 회전 low-pass 계수(1/s) — 급격히 떨리지 않고 따라간다. */
-    const val ROTATION_RATE = 14f
+    /** 회전 low-pass 계수(1/s) — v1.5.1: 14 → 24, 손가락 방향을 민첩하게 따라붙는다. */
+    const val ROTATION_RATE = 24f
 
     /** 장력으로 휘는 제어점 최대 이동(반지름 대비). */
     const val TENSION_MAX_FACTOR = 0.16f
@@ -269,14 +269,14 @@ object SpiderOffsetGeometry {
     const val MIN_MAGNITUDE_DP = 42f
     const val MAX_MAGNITUDE_DP = 48f
 
-    /** 드래그 방향 단위 벡터 low-pass 계수(1/s). */
-    const val DIR_SMOOTH_RATE = 10f
+    /** 드래그 방향 단위 벡터 low-pass 계수(1/s). v1.5.1: 10 → 24 — 방향 전환을 빠르게 따라간다. */
+    const val DIR_SMOOTH_RATE = 24f
 
-    /** 드래그 중 오프셋 low-pass 계수(1/s). */
-    const val SMOOTH_RATE = 20f
+    /** 드래그 중 오프셋 low-pass 계수(1/s). v1.5.1: 20 → 38 — 손가락과 찰떡처럼 경쾌하게 따라붙는다. */
+    const val SMOOTH_RATE = 38f
 
-    /** 손을 뗀 뒤 0 으로 돌아가는 low-pass 계수(1/s). */
-    const val RETURN_RATE = 16f
+    /** 손을 뗀 뒤 0 으로 돌아가는 low-pass 계수(1/s). v1.5.1: 16 → 28 — 착지 때 빨리 합쳐진다. */
+    const val RETURN_RATE = 28f
 
     /**
      * 정규화 전 드래그 방향 (dirX, dirY) → 목표 오프셋(dp) [ox, oy].

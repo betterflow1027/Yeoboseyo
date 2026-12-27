@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 쫀득한 메타볼(구이) 버블을 그리는 전체 화면 오버레이 캔버스 — v1.5.0.
+ * 쫀득한 메타볼(구이) 버블을 그리는 전체 화면 오버레이 캔버스 — v1.5.0 → v1.5.1.
  *
  *  - **터치를 받지 않는다**(FLAG_NOT_TOUCHABLE) — 실제 터치 타깃은 기존 버블 크기의 작은 창 그대로다.
  *  - 벽에 붙어 있을 때(Docked): 완만한 물방울 언덕(단일 Path, 테두리 이음새 0) + 보이스 펄스 라인 아이콘.
@@ -163,9 +163,11 @@ class BubbleMetaballView(context: Context) : View(context) {
     var attached: Boolean = true
     /** v1.5.0: 4방향 도킹 가장자리(좌·우·상·하). */
     var edge: DockEdge = DockEdge.RIGHT
-    /** 상·하 도킹 기준선(안전 여백, px) — 서비스가 넘긴다. */
-    var topSafePx: Float = 0f
-    var bottomSafePx: Float = 0f
+    /**
+     * v1.5.1: 이 캔버스(오버레이 창 = 콘텐츠 프레임)의 실제 크기가 바뀌면 알린다.
+     * 서비스는 이 크기를 도킹 경계(0 / width / height)로 써서 터치 창 lp.y 와 같은 좌표계를 유지한다.
+     */
+    var onOverlaySizeChanged: ((Int, Int) -> Unit)? = null
     var stretch: Float = 0f
     var fillet: Float = 1f
     var bodyScaleX: Float = 1f
@@ -245,14 +247,6 @@ class BubbleMetaballView(context: Context) : View(context) {
         this.attached = attached
         this.stretch = stretch
         this.fillet = fillet
-        invalidate()
-    }
-
-    /** v1.5.0: 상·하 도킹의 기준선(상태바 아래·내비게이션 바 위 안전 여백, px). */
-    fun setEdgeInsets(topPx: Float, bottomPx: Float) {
-        if (topSafePx == topPx && bottomSafePx == bottomPx) return
-        topSafePx = topPx
-        bottomSafePx = bottomPx
         invalidate()
     }
 
@@ -382,6 +376,11 @@ class BubbleMetaballView(context: Context) : View(context) {
         invalidate()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) onOverlaySizeChanged?.invoke(w, h)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val r = radiusPx
         val w = if (screenW > 0f) screenW else width.toFloat()
@@ -409,8 +408,9 @@ class BubbleMetaballView(context: Context) : View(context) {
         val h = if (height > 0) height.toFloat() else w * 2f
 
         // 도킹/필렛 상태: 접선 원호 물방울 / 자유 상태: 타원(스쿼시 반영)
+        // v1.5.1: 벽은 캔버스 경계 그 자체(0 / w, 0 / h) — 상태바·내비게이션 바 여백을 더하지 않는다.
         val blob: DockBlob? = if (attached && fillet >= MIN_FILLET) {
-            MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet, topSafePx, bottomSafePx)
+            MetaballGeometry.blobForEdge(edge, centerX, centerY, r, w, h, stretch, fillet)
         } else null
 
         if (dropAlpha > 0.01f) {
@@ -428,10 +428,11 @@ class BubbleMetaballView(context: Context) : View(context) {
                     Path.Direction.CW
                 )
                 canvas.drawPath(blobPath, fillPaint)
-                canvas.restore()
-                canvas.save()
-                if (dropScale < 0.999f) canvas.scale(dropScale, dropScale, centerX, centerY)
-                drawIcon(canvas, r, w, dropAlpha, blob, 1f, centerX, centerY, dockWallFor(edge))
+                // v1.5.1: 펄스 아이콘은 항상 화면 기준 똑바로 — 가장자리 방향으로만 살짝 안쪽으로 민다
+                val inset = dockIconInsetPx(r, blob)
+                val dx = when (edge) { DockEdge.LEFT -> inset; DockEdge.RIGHT -> -inset; else -> 0f }
+                val dy = when (edge) { DockEdge.TOP -> inset; DockEdge.BOTTOM -> -inset; else -> 0f }
+                drawPulseScreen(canvas, r, dropAlpha, centerX + dx, centerY + dy)
                 canvas.restore()
             } else {
                 drawDockedDrop(canvas, r, w, h, dropAlpha, blob, dropScale)
@@ -450,10 +451,17 @@ class BubbleMetaballView(context: Context) : View(context) {
         if (edge == DockEdge.RIGHT) DockWall.RIGHT else DockWall.LEFT
 
     /**
-     * v1.5.0 도킹 물방울 본체 — 좌·우는 기존 그대로, 상·하는 캔버스를 ±90° 회전한 로컬 프레임에서
+     * v1.5.0 → v1.5.1 도킹 물방울 본체 — 좌·우는 그대로, 상·하는 캔버스를 ±90° 회전한 로컬 프레임에서
      * 같은 접선 원호 곡선을 그린다(이음새 0% 그대로).
-     *  - TOP: translate(centerX, topSafe) → rotate(+90°) : 로컬 벽 = 위 도킹선, 아래로 볼록
-     *  - BOTTOM: translate(centerX, height−bottomSafe) → rotate(−90°) : 로컬 벽 = 아래 도킹선, 위로 볼록
+     *
+     * v1.5.1 핵심 수정: 벽을 **캔버스 경계 그 자체**로 쓴다(상단 y = 0, 하단 y = h = 캔버스 높이).
+     *  - 예전에는 `topSafePx`·`bottomSafePx`(서비스의 화면 좌표계 인셋)만큼 더 안쪽에 벽을 그려서
+     *    캔버스 원점이 이미 상태바 아래·내비게이션 바 위였던 창 좌표계와 어긋나 허공에 떠 보이고,
+     *    `centerY` 와 `h − bottomSafePx` 가 반대가 되어 하단 물방울이 위쪽 벽에 거꾸로 붙어 잘렸다.
+     *  - 이제 상단 벽 = 캔버스 y 0(상태바/펀치홀 바로 아래), 하단 벽 = 캔버스 y h(내비게이션 바 바로 위).
+     *    `lcx` 는 벽에서 버블 중심까지의 로컬 거리 = 상단 `centerY`, 하단 `h − centerY`.
+     *  - 상·하 도킹의 펄스 아이콘은 회전하지 않고 **화면 기준 똑바로(수평)** 벽 안쪽 중앙에 그린다.
+     *    (예전에는 회전 프레임을 따라 90° 돌아가고, 좌표가 어긋나 화면 밖으로 잘렸다.)
      */
     private fun drawDockedDrop(canvas: Canvas, r: Float, w: Float, h: Float, dropAlpha: Float, blob: DockBlob, dropScale: Float) {
         canvas.save()
@@ -472,29 +480,43 @@ class BubbleMetaballView(context: Context) : View(context) {
                 drawIcon(canvas, r, w, dropAlpha, blob, 1f, centerX, centerY, dockWall)
             }
             DockEdge.TOP -> {
+                // 벽 = 캔버스 최상단 y = 0. rotate(+90°): 로컬 +x(깊이) → 화면 +y(아래), 로컬 +y → 화면 −x
+                val wallY = 0f
+                val lcx = centerY - wallY
                 canvas.save()
-                canvas.translate(centerX, topSafePx)
+                canvas.translate(centerX, wallY)
                 canvas.rotate(90f)
-                val lcx = centerY - topSafePx
                 canvas.save()
                 canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
                 buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
                 canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
-                drawIcon(canvas, r, h, dropAlpha, blob, 1f, lcx, 0f, DockWall.LEFT)
+                canvas.restore()
+                // 펄스 아이콘: 화면 기준 똑바로(수평), 벽에서 살짝 안쪽 중앙 — 절대 잘리지 않는다
+                val inset = dockIconInsetPx(r, blob)
+                canvas.save()
+                // 상·하 도킹의 스쿼시는 벽 선(가로)을 축으로: 화면 x = 어깨(로컬 y) 방향, 화면 y = 깊이(로컬 x) 방향
+                canvas.scale(bodyScaleY, bodyScaleX, centerX, wallY)
+                drawPulseScreen(canvas, r, dropAlpha, centerX, centerY + inset)
                 canvas.restore()
             }
             DockEdge.BOTTOM -> {
+                // 벽 = 캔버스 최하단 y = h. rotate(−90°): 로컬 +x(깊이) → 화면 −y(위), 로컬 +y → 화면 +x
+                val wallY = h
+                val lcx = wallY - centerY
                 canvas.save()
-                canvas.translate(centerX, h - bottomSafePx)
+                canvas.translate(centerX, wallY)
                 canvas.rotate(-90f)
-                val lcx = (h - bottomSafePx) - centerY
                 canvas.save()
                 canvas.scale(bodyScaleX, bodyScaleY, 0f, 0f)
                 buildDockedPath(blobPath, r, blob, lcx, 0f, h, DockWall.LEFT)
                 canvas.drawPath(blobPath, fillPaint)
                 canvas.restore()
-                drawIcon(canvas, r, h, dropAlpha, blob, 1f, lcx, 0f, DockWall.LEFT)
+                canvas.restore()
+                val inset = dockIconInsetPx(r, blob)
+                canvas.save()
+                canvas.scale(bodyScaleY, bodyScaleX, centerX, wallY)
+                drawPulseScreen(canvas, r, dropAlpha, centerX, centerY - inset)
                 canvas.restore()
             }
         }
@@ -549,7 +571,26 @@ class BubbleMetaballView(context: Context) : View(context) {
         }
     }
 
-    /** 버블 안의 '보이스 펄스 라인' 아이콘(v1.2.1) — 배경이 밝으면 진한 색으로 자동 전환. */
+    /**
+     * v1.5.1: 도킹 시 아이콘을 벽에서 살짝 안쪽으로 미는 거리(px).
+     * 원 중심이 벽 쪽(0.92R)에 있어 아이콘이 벽에 쏠려 보이지 않게 `0.06R × (θ/90°) × (1−stretch)`.
+     */
+    private fun dockIconInsetPx(r: Float, blob: DockBlob?): Float {
+        if (blob == null || blob.attachAngleDeg < MIN_ATTACH_DEG) return 0f
+        return ICON_DOCK_INSET_FACTOR * r *
+            (blob.attachAngleDeg / 90f).coerceIn(0f, 1f) * (1f - blob.stretch.coerceIn(0f, 1f))
+    }
+
+    /** v1.5.1: 화면 좌표계에서 **똑바로 선(수평)** 보이스 펄스 아이콘 — 상·하 도킹도 회전하지 않는다. */
+    private fun drawPulseScreen(canvas: Canvas, r: Float, alpha: Float, cx: Float, cy: Float) {
+        iconPaint.color = ColorMath.iconOnAccent(accentColor)
+        iconPaint.alpha = (255 * alpha).roundToInt().coerceIn(0, 255)
+        iconPaint.strokeWidth = VoicePulseIcon.strokeWidth(r)
+        VoicePulseIcon.buildPath(pulsePath, cx, cy, r)
+        canvas.drawPath(pulsePath, iconPaint)
+    }
+
+    /** 버블 안의 '보이스 펄스 라인' 아이콘(v1.2.1) — 좌·우 도킹/자유 상태(로컬 프레임 그대로)에 쓴다. */
     private fun drawIcon(
         canvas: Canvas,
         r: Float,
@@ -563,11 +604,8 @@ class BubbleMetaballView(context: Context) : View(context) {
     ) {
         // 도킹 상태에서는 원 중심이 벽 쪽(0.92R)에 있어 아이콘이 벽에 쏠려 보이지 않게 살짝 안쪽으로 민다
         var icx = cx
-        if (blob != null && blob.attachAngleDeg >= MIN_ATTACH_DEG) {
-            val inward = ICON_DOCK_INSET_FACTOR * r *
-                (blob.attachAngleDeg / 90f).coerceIn(0f, 1f) * (1f - blob.stretch.coerceIn(0f, 1f))
-            icx += if (dockWall == DockWall.LEFT) inward else -inward
-        }
+        val inward = dockIconInsetPx(r, blob)
+        icx += if (dockWall == DockWall.LEFT) inward else -inward
         canvas.save()
         if (blob != null) {
             val wallX = if (dockWall == DockWall.RIGHT) w else 0f
@@ -576,11 +614,7 @@ class BubbleMetaballView(context: Context) : View(context) {
             canvas.scale(bodyScaleX, bodyScaleY, cx, cy)
         }
         if (iconScale < 0.999f) canvas.scale(iconScale, iconScale, icx, cy)
-        iconPaint.color = ColorMath.iconOnAccent(accentColor)
-        iconPaint.alpha = (255 * alpha).roundToInt().coerceIn(0, 255)
-        iconPaint.strokeWidth = VoicePulseIcon.strokeWidth(r)
-        VoicePulseIcon.buildPath(pulsePath, icx, cy, r)
-        canvas.drawPath(pulsePath, iconPaint)
+        drawPulseScreen(canvas, r, alpha, icx, cy)
         canvas.restore()
     }
 

@@ -40,7 +40,7 @@ class V121SourceContractTest {
     fun `docked fillet is a tangent circular arc model not a cubic bezier bridge`() {
         val code = codeOnly(metaball)
         assertTrue(code.contains("DOCK_SINK_FACTOR = 0.08f"))
-        assertTrue(code.contains("BRIDGE_SNAP_FACTOR = 2.4f"))
+        assertTrue(code.contains("BRIDGE_SNAP_FACTOR = 1.6f")) // v1.5.1: 2.4 → 1.6 (똑 부러지는 detach)
         assertTrue(code.contains("acos("))
         assertTrue(code.contains("filletRadiusPx"))
         assertTrue(code.contains("wallHalfPx"))
@@ -117,7 +117,7 @@ class V121SourceContractTest {
         // v1.5.0: 4방향 도킹 경계·던지기 궤적은 DockEdgeGeometry 가 맡는다
         assertTrue(code.contains("val bounds = dockBounds(lp.width / 2f)"))
         assertTrue(code.contains("DockEdgeGeometry.predictLanding(bounds, cx, cy, vx, vy)"))
-        // 기존 물리·햅틱·2.4R 끊김은 그대로
+        // 기존 물리·햅틱·끊김(v1.5.1: 1.6R)은 유지
         assertTrue(code.contains("MetaballGeometry.shouldSnapOff(gap, r)"))
         assertTrue(code.contains("vibrateSnap()"))
         assertTrue(code.contains("squash.snapBack()"))

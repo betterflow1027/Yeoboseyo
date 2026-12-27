@@ -1,6 +1,7 @@
 package com.dogyeom.yeoboseyo.overlay
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ClipData
@@ -64,6 +65,7 @@ import com.dogyeom.yeoboseyo.core.HoldToSettingsGesture
 import com.dogyeom.yeoboseyo.core.MetaballGeometry
 import com.dogyeom.yeoboseyo.core.Prey
 import com.dogyeom.yeoboseyo.core.RadialDialGeometry
+import com.dogyeom.yeoboseyo.core.ReleaseVelocityTracker
 import com.dogyeom.yeoboseyo.core.RecognizerText
 import com.dogyeom.yeoboseyo.core.RoamBoard
 import com.dogyeom.yeoboseyo.core.SafeRect
@@ -122,6 +124,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val RELEASE_DIRECTION_MIN_VELOCITY = 120f
         /** v1.4.0: 거미 시각 중심이 화면 가장자리에 닿지 않도록 남기는 여유(dp). */
         private const val SPIDER_SCREEN_MARGIN_DP = 10
+        /** v1.5.1: VelocityTracker 속도 상한(dp/s) — 과도한 튐 방지. */
+        private const val RELEASE_MAX_VELOCITY_DP_S = 9000
 
         @Volatile
         var isRunning: Boolean = false
@@ -143,6 +147,14 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleSizePx = 0
+    /**
+     * v1.5.1: 오버레이 창(콘텐츠 프레임) 캔버스 크기(px) — 상태바·컷아웃·내비게이션 바를 뺀 좌표계.
+     * 터치 창 lp 좌표와 BubbleMetaballView 캔버스가 같은 원점(프레임 좌상단)을 쓰도록 도킹 기하도 이 크기로 계산한다.
+     */
+    private var frameWidthPx: Int = 0
+    private var frameHeightPx: Int = 0
+    /** v1.5.1: 손을 떼는 순간의 던지기 속도 — 최근 100ms 변위·피크로 VelocityTracker 멈칫을 보정한다. */
+    private val releaseMotion = ReleaseVelocityTracker()
 
     // ── 메타볼 캔버스 오버레이(전체 화면 · FLAG_NOT_TOUCHABLE) ──
     private var metaballView: BubbleMetaballView? = null
@@ -442,30 +454,52 @@ class FloatingBubbleService : Service(), RecognitionListener {
         return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(48)
     }
 
-    /** v1.5.0: 상단 도킹 기준선 — 상태바 + 카메라 펀치홀(디스플레이 컷아웃) 아래 안전 여백(px). */
-    private fun topSafePx(): Int {
-        val inset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            wm.currentWindowMetrics.windowInsets
-                .getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-        } else {
-            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
-            if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
+    /**
+     * v1.5.1: 오버레이 창이 실제로 차지하는 콘텐츠 프레임(캔버스) 크기(px).
+     *
+     * TYPE_APPLICATION_OVERLAY 창은 상태바(컷아웃 포함) 아래 ~ 내비게이션 바 위 프레임에 배치된다.
+     * 그래서 이 프레임의 캔버스 좌표계에서는 위쪽 끝 y = 0 이 상태바/펀치홀 바로 아래, 아래쪽 끝 y = h 가
+     * 내비게이션 바 바로 위다. 도킹 벽과 버블 터치 창 좌표(lp.x/lp.y)도 모두 이 프레임 기준이어야
+     * BubbleMetaballView 캔버스와 1:1 로 맞는다(v1.5.0 은 화면 전체 크기 + 상태바/내비 인셋을 따로 더해
+     * 상·하 물방울이 허공에 뜨고 잘렸다).
+     */
+    private fun computeFrameSize(): Pair<Int, Int> {
+        val (sw, sh) = screenSize()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.navigationBars()
+            )
+            return (sw - insets.left - insets.right).coerceAtLeast(1) to
+                (sh - insets.top - insets.bottom).coerceAtLeast(1)
         }
-        return inset.coerceAtLeast(dp(28)) + dp(8)
+        val top = statusBarInsetPx()
+        val bottom = navBarHeight().coerceAtLeast(dp(24))
+        return sw to (sh - top - bottom).coerceAtLeast(1)
     }
 
-    /** v1.5.0: 하단 도킹 기준선 — 시스템 내비게이션 바 위 안전 여백(px, 화면 아래에서부터). */
-    private fun bottomSafePx(): Int = navBarHeight().coerceAtLeast(dp(24)) + dp(8)
+    /** 캐시된 프레임 크기 — 메타볼 캔버스가 실제로 배치되면 그 크기([onOverlaySizeChanged])로 갱신된다. */
+    private fun frameSize(): Pair<Int, Int> {
+        if (frameWidthPx > 0 && frameHeightPx > 0) return frameWidthPx to frameHeightPx
+        val (w, h) = computeFrameSize()
+        frameWidthPx = w
+        frameHeightPx = h
+        return w to h
+    }
 
-    /** v1.5.0: 4방향 도킹 경계 — 화면·안전 여백·반지름으로 만든다. */
+    /** API 30 미만에서만 쓰는 상태바 높이 폴백(px). */
+    @SuppressLint("InternalInsetResource", "DiscouragedApi")
+    private fun statusBarInsetPx(): Int {
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
+    }
+
+    /** v1.5.1: 4방향 도킹 경계 — 오버레이 캔버스(프레임) 크기로 만든다. 벽은 캔버스 경계(0 / W / 0 / H) 그 자체. */
     private fun dockBounds(radiusPx: Float): DockBounds {
-        val (sw, sh) = screenSize()
+        val (fw, fh) = frameSize()
         return DockEdgeGeometry.bounds(
             radiusPx = radiusPx,
-            screenW = sw.toFloat(),
-            screenH = sh.toFloat(),
-            topSafePx = topSafePx().toFloat(),
-            bottomSafePx = bottomSafePx().toFloat(),
+            screenW = fw.toFloat(),
+            screenH = fh.toFloat(),
             density = resources.displayMetrics.density,
             sideTopMarginPx = dp(TOP_MARGIN_DP).toFloat(),
             sideBottomMarginPx = dp(BOTTOM_RESERVED_DP).toFloat(),
@@ -473,13 +507,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
         )
     }
 
-    /** v1.5.0: 가장자리별 웹 앵커(벽 접점) — 좌우는 y, 상하는 x가 기준선을 따라온다. */
+    /** v1.5.1: 가장자리별 웹 앵커(벽 접점) — 캔버스 경계 그 자체(좌 x=0 · 우 x=fw · 상 y=0 · 하 y=fh). */
     private fun webAnchorForEdge(edge: DockEdge, cx: Float, cy: Float, w: Float, h: Float): Pair<Float, Float> =
         when (edge) {
             DockEdge.LEFT -> 0f to cy
             DockEdge.RIGHT -> w to cy
-            DockEdge.TOP -> cx to topSafePx().toFloat()
-            DockEdge.BOTTOM -> cx to (h - bottomSafePx().toFloat())
+            DockEdge.TOP -> cx to 0f
+            DockEdge.BOTTOM -> cx to h
         }
 
     /** v1.5.0: 현재 버블을 도킹 자리로 맞춘다(약한 놓기·화면 변경·복원 공통 — 가까운 가장자리 스냅). */
@@ -510,7 +544,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun onScreenChanged() {
         val lp = bubbleParams ?: return
         val view = bubbleView ?: return
-        val (sw, sh) = screenSize()
+        val (sw, _) = screenSize()
+        // v1.5.1: 화면 회전 등으로 프레임 크기가 바뀌었을 수 있으니 다시 잰다(캔버스가 다시 배치되면 콜백이 또 맞춘다)
+        frameWidthPx = 0
+        frameHeightPx = 0
         if (roamActive || roamFading) stopRoamNow(returnToDock = false)
         // v1.5.0: 4방향 중 가장 가까운 가장자리로 다시 스냅
         snapBubbleToEdge(lp, lp.x + lp.width / 2f, lp.y + lp.height / 2f)
@@ -553,7 +590,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
             isFocusable = true
         }
 
-        val (sw, sh) = screenSize()
+        val (fw, fh) = frameSize()
         // 저장된 위치 — v1.5.0: 4방향 중 가장 가까운 가장자리로 복원(옛 좌우 도킹 저장값도 그대로 호환)
         val pos: Pair<Int, Int>
         if (s.bubbleY >= 0) {
@@ -564,10 +601,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
             pos = landing.windowX.roundToInt() to landing.windowY.roundToInt()
             dockEdge = landing.edge
         } else {
-            val defaultY = ((sh - sizePx) * 55 / 100).coerceIn(dp(TOP_MARGIN_DP), (sh - sizePx - dp(BOTTOM_RESERVED_DP)).coerceAtLeast(dp(TOP_MARGIN_DP)))
+            val defaultY = ((fh - sizePx) * 55 / 100).coerceIn(dp(TOP_MARGIN_DP), (fh - sizePx - dp(BOTTOM_RESERVED_DP)).coerceAtLeast(dp(TOP_MARGIN_DP)))
             val bounds = dockBounds(sizePx / 2f)
             val landing = DockEdgeGeometry.predictLanding(
-                bounds, sw - sizePx / 2f, defaultY + sizePx / 2f, 0f, 0f
+                bounds, fw - sizePx / 2f, defaultY + sizePx / 2f, 0f, 0f
             )
             pos = landing.windowX.roundToInt() to landing.windowY.roundToInt()
             dockEdge = landing.edge
@@ -607,6 +644,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun addMetaballView() {
         if (metaballView != null) return
         val v = BubbleMetaballView(this)
+        // v1.5.1: 캔버스의 실제 배치 크기를 도킹 프레임 좌표계의 기준으로 삼는다(터치 창 lp 와 같은 좌표계)
+        v.onOverlaySizeChanged = { w, h -> onOverlaySizeChanged(w, h) }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -623,6 +662,27 @@ class FloatingBubbleService : Service(), RecognitionListener {
         runCatching { wm.addView(v, params) }.onFailure { return }
         metaballView = v
         metaballParams = params
+    }
+
+    /** v1.5.1: 메타볼 캔버스가 실제로 배치된 크기가 바뀌면 도킹 경계를 이 크기로 다시 맞춘다. */
+    private fun onOverlaySizeChanged(w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || (frameWidthPx == w && frameHeightPx == h)) return
+        frameWidthPx = w
+        frameHeightPx = h
+        metaballView?.screenW = w.toFloat()
+        main.post {
+            val lp = bubbleParams ?: return@post
+            if (bubbleView == null || roamActive || roamFading || flightActive || bubbleTouching || spiderDragging) {
+                syncMetaballGeometry()
+                return@post
+            }
+            snapBubbleToEdge(lp, lp.x + lp.width / 2f, lp.y + lp.height / 2f)
+            bubbleView?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, lp) }
+            attachedToWall = true
+            bridgeStretch = 0f
+            filamentFillet = 1f
+            syncMetaballGeometry()
+        }
     }
 
     private fun removeMetaballWindow() {
@@ -648,17 +708,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val v = metaballView ?: return
         val s = AppRepository.settings.value
         v.setBodyStyle(accentArgb(), s.bubbleAlphaPct / 100f, bubbleSizePx / 2f)
-        // v1.5.0: 타란툴라 스킨 + 상·하 도킹 안전 기준선
+        // v1.5.1: 타란툴라 스킨 — 도킹 벽은 캔버스 경계 그 자체라 별도 인셋을 넘기지 않는다
         v.setSpiderSkin(s.spiderSkin)
-        v.setEdgeInsets(topSafePx().toFloat(), bottomSafePx().toFloat())
     }
 
     /** 서비스 상태(중심·가장자리·필렛·다리·스쿼시)를 캔버스에 반영한다. */
     private fun syncMetaballGeometry() {
         val v = metaballView ?: return
         val lp = bubbleParams ?: return
-        val (sw, _) = screenSize()
-        v.screenW = sw.toFloat()
+        val (fw, _) = frameSize()
+        v.screenW = fw.toFloat()
         v.setPosition(lp.x + lp.width / 2f, lp.y + lp.height / 2f)
         v.setDock(dockEdge, attachedToWall, bridgeStretch, filamentFillet)
         v.setSquash(squash.scaleX, squash.scaleY)
@@ -702,6 +761,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         }
                         downRawX = e.rawX
                         downRawY = e.rawY
+                        releaseMotion.reset(e.rawX, e.rawY, e.eventTime)
                         startX = lp.x
                         startY = lp.y
                         moved = false
@@ -712,19 +772,20 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         stopHoldFeedback()
 
                         // 손을 대는 순간의 가장자리·도킹 상태를 확정한다(가장자리에 닿아 있으면 필렛/다리로 이어진다)
-                        val (sw, sh) = screenSize()
+                        val (fw, fh) = frameSize()
                         val cx = lp.x + lp.width / 2f
                         val cy = lp.y + lp.height / 2f
                         val r = lp.width / 2f
                         val roamingNow = roamActive || roamFading
                         if (!roamingNow) {
                             dockEdge = MetaballGeometry.edgeFor(
-                                cx, cy, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+                                cx, cy, fw.toFloat(), fh.toFloat()
                             )
                             val gap = MetaballGeometry.gapToEdge(
-                                dockEdge, cx, cy, r, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+                                dockEdge, cx, cy, r, fw.toFloat(), fh.toFloat()
                             )
-                            attachedToWall = gap <= MetaballGeometry.dockGapPx(r) + 1.5f
+                            // v1.5.1: 창 끝 클램핑으로 중심이 벽에서 정확히 R 이어도(gap 0) 도킹으로 본다
+                            attachedToWall = gap <= MetaballGeometry.dockGapPx(r) + MetaballGeometry.dockInsetPx(r) + 1.5f
                             bridgeStretch = 0f
                             filamentFillet = if (attachedToWall) 1f else 0f
                         } else {
@@ -743,7 +804,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         dragPrevCx = cx
                         dragPrevCy = cy
                         if (!roamingNow) {
-                            val anchor = webAnchorForEdge(dockEdge, cx, cy, sw.toFloat(), sh.toFloat())
+                            val anchor = webAnchorForEdge(dockEdge, cx, cy, fw.toFloat(), fh.toFloat())
                             webAnchorX = anchor.first
                             webAnchorY = anchor.second
                             resetSpiderVisual()
@@ -772,6 +833,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                     }
                     MotionEvent.ACTION_MOVE -> {
                         tracker?.addMovement(e)
+                        releaseMotion.add(e.rawX, e.rawY, e.eventTime)
                         val dx = e.rawX - downRawX
                         val dy = e.rawY - downRawY
                         val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
@@ -791,15 +853,16 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         }
                         if (moved) {
                             if (holdTriggered) return true
-                            val (sw, sh) = screenSize()
-                            lp.x = (startX + dx.toInt()).coerceIn(0, (sw - lp.width).coerceAtLeast(0))
-                            lp.y = (startY + dy.toInt()).coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+                            val (fw, fh) = frameSize()
+                            lp.x = (startX + dx.toInt()).coerceIn(0, (fw - lp.width).coerceAtLeast(0))
+                            lp.y = (startY + dy.toInt()).coerceIn(0, (fh - lp.height).coerceAtLeast(0))
                             if (v.isAttachedToWindow) wm.updateViewLayout(v, lp)
-                            dragMetaball(sw, lp)
+                            dragMetaball(fw, lp)
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         tracker?.addMovement(e)
+                        releaseMotion.add(e.rawX, e.rawY, e.eventTime)
                         cancelLongPress()
                         stopHoldFeedback()
                         bubbleTouching = false
@@ -824,10 +887,17 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         } else if (moved) {
                             var vx = 0f
                             var vy = 0f
-                            tracker?.let {
-                                it.computeCurrentVelocity(1000)
-                                vx = it.xVelocity
-                                vy = it.yVelocity
+                            tracker?.let { tr ->
+                                // v1.5.1: 1000ms 기준 · 상한 속도로 계산하고, 떼기 직전 멈칫으로 속도가 죽었으면
+                                // 최근 100ms 변위·120ms 피크로 보정한 벡터를 쓴다(던지려던 방향을 놓치지 않게)
+                                val maxVel = dp(RELEASE_MAX_VELOCITY_DP_S).toFloat()
+                                tr.computeCurrentVelocity(1000, maxVel)
+                                val thresholdPx = DockEdgeGeometry.FLING_THRESHOLD_DP_S * resources.displayMetrics.density
+                                val resolved = releaseMotion.resolve(
+                                    tr.xVelocity, tr.yVelocity, e.eventTime, thresholdPx, maxVel
+                                )
+                                vx = resolved[0]
+                                vy = resolved[1]
                             }
                             startWallSnap(lp, vx, vy)
                         } else if (!canceled && now - downAt < 450) {
@@ -847,18 +917,18 @@ class FloatingBubbleService : Service(), RecognitionListener {
     }
 
     /** 드래그 중 메타볼: 가장자리와 가까우면 액체 다리가 늘어나고, 임계 거리를 넘으면 '톡' 끊어진다. */
-    private fun dragMetaball(sw: Int, lp: WindowManager.LayoutParams) {
-        val (_, sh) = screenSize()
+    private fun dragMetaball(fw: Int, lp: WindowManager.LayoutParams) {
+        val (_, fh) = frameSize()
         val cx = lp.x + lp.width / 2f
         val cy = lp.y + lp.height / 2f
         val r = lp.width / 2f
         val dockGap = MetaballGeometry.dockGapPx(r)
         if (attachedToWall) {
             val gap = MetaballGeometry.gapToEdge(
-                dockEdge, cx, cy, r, sw.toFloat(), sh.toFloat(), topSafePx().toFloat(), bottomSafePx().toFloat()
+                dockEdge, cx, cy, r, fw.toFloat(), fh.toFloat()
             )
             if (MetaballGeometry.shouldSnapOff(gap, r)) {
-                // '톡' — 액체 다리가 임계 거리(반지름 × 2.4)를 넘어 끊어진다
+                // '톡' — 액체 다리가 임계 거리(v1.5.1: 반지름 × 1.6)를 넘어 끊어진다
                 attachedToWall = false
                 bridgeStretch = 0f
                 filamentFillet = 0f
@@ -928,10 +998,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
      * 화면 크기를 아직 모르면 null.
      */
     private fun webBoard(): WebBoard? {
-        val (sw, sh) = screenSize()
-        if (sw <= 0 || sh <= 0) return null
-        val w = sw.toFloat()
-        val h = sh.toFloat()
+        val (fw, fh) = frameSize()
+        if (fw <= 0 || fh <= 0) return null
+        val w = fw.toFloat()
+        val h = fh.toFloat()
         val center = SpiderWebGeometry.webCenter(webAnchorX, webAnchorY, w, h)
         val coverR = SpiderWebGeometry.coverRadius(center[0], center[1], w, h)
         // 안전 영역: 좌우 20dp · 위는 상태바 + 점수 배지(84dp) 아래 · 아래는 내비게이션 바(48dp) 위
@@ -1142,10 +1212,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val lp = bubbleParams ?: return
         val touchX = lp.x + lp.width / 2f
         val touchY = lp.y + lp.height / 2f
-        val (sw, sh) = screenSize()
+        val (fw, fh) = frameSize()
         val clamped = SpiderOffsetGeometry.clampToScreen(
             touchX, touchY, spiderOffsetX, spiderOffsetY,
-            sw.toFloat(), sh.toFloat(), dp(SPIDER_SCREEN_MARGIN_DP).toFloat()
+            fw.toFloat(), fh.toFloat(), dp(SPIDER_SCREEN_MARGIN_DP).toFloat()
         )
         spiderOffsetX = clamped[0]
         spiderOffsetY = clamped[1]
@@ -1211,10 +1281,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     /**
      * v1.5.0: 손을 뗀 버블 — 던진 속도 벡터 방향으로 4방향 가장자리(ray-to-edge 교차)까지 **직선 ease-out cubic** 비행.
-     * 가볍게 놓으면(420dp/s 미만) 현재 위치에서 가장 가까운 가장자리로 부드럽게 스냅한다.
+     * 가볍게 놓으면(180dp/s 미만) 현재 위치에서 가장 가까운 가장자리로 부드럽게 스냅한다.
      */
     private fun startWallSnap(lp: WindowManager.LayoutParams, vx: Float, vy: Float) {
-        val (sw, sh) = screenSize()
         val cx = lp.x + lp.width / 2f
         val cy = lp.y + lp.height / 2f
         val bounds = dockBounds(lp.width / 2f)
@@ -1285,7 +1354,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
             // 가장자리에 찰싹 붙는 순간: 가로 찌그러짐(스쿼시)·세로 늘어남 + 짧은 진동 + 필렛이 차오르기 시작
             if (flightImpactSpeed > 0f) {
                 squash.impact(flightImpactSpeed)
-                vibrateLight()
+                // v1.5.1: 벽에 찰싹 붙는 순간 — 가볍고 똑똑한 1틱
+                vibrateLand()
             }
             if (spiderInFlight && !spiderLanded) {
                 // v1.3.0: 벽에 찰싹 붙는 순간 — 거미→물방울 모핑 복귀와 거미 웹 페이드아웃이 시작된다
@@ -1343,10 +1413,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun tryStartRoam() {
         if (!canStartRoam()) return
         val lp = bubbleParams ?: return
-        val (sw, sh) = screenSize()
-        if (sw <= 0 || sh <= 0) return
-        val w = sw.toFloat()
-        val h = sh.toFloat()
+        val (fw, fh) = frameSize()
+        if (fw <= 0 || fh <= 0) return
+        val w = fw.toFloat()
+        val h = fh.toFloat()
         val r = lp.width / 2f
         val d = resources.displayMetrics.density
         val cx = lp.x + r
@@ -1450,9 +1520,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
 
     /** v1.5.0: 터치 타깃 창을 거미 위치로 옮긴다 — 산책 중엔 타란툴라 위치가 곧 터치 박스. */
     private fun moveBubbleWindowTo(cx: Float, cy: Float, lp: WindowManager.LayoutParams) {
-        val (sw, sh) = screenSize()
-        val x = (cx - lp.width / 2f).roundToInt().coerceIn(0, (sw - lp.width).coerceAtLeast(0))
-        val y = (cy - lp.height / 2f).roundToInt().coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+        val (fw, fh) = frameSize()
+        val x = (cx - lp.width / 2f).roundToInt().coerceIn(0, (fw - lp.width).coerceAtLeast(0))
+        val y = (cy - lp.height / 2f).roundToInt().coerceIn(0, (fh - lp.height).coerceAtLeast(0))
         if (lp.x != x || lp.y != y) {
             lp.x = x
             lp.y = y
@@ -2311,7 +2381,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
                 )
             }
         }
-        val (sw, sh) = screenSize()
+        // v1.5.1: 다이얼도 같은 오버레이 프레임 캔버스에 그려지므로 프레임 크기·중심 좌표로 배치한다
+        val (fw, fh) = frameSize()
         val cx = lpBubble.x + lpBubble.width / 2f
         val cy = lpBubble.y + lpBubble.height / 2f
         val layout = RadialDialGeometry.layout(
@@ -2319,8 +2390,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
             bubbleCenterX = cx,
             bubbleCenterY = cy,
             bubbleRadiusPx = lpBubble.width / 2f,
-            screenW = sw.toFloat(),
-            screenH = sh.toFloat(),
+            screenW = fw.toFloat(),
+            screenH = fh.toFloat(),
             density = resources.displayMetrics.density
         )
         val view = RadialDialView(
@@ -2430,6 +2501,13 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun vibrateLight() {
         runCatching {
             defaultVibrator()?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    /** v1.5.1: 벽 착지 — 가볍고 똑똑한 짧은 1틱(착! 붙는 손맛). */
+    private fun vibrateLand() {
+        runCatching {
+            defaultVibrator()?.vibrate(VibrationEffect.createOneShot(14, 140))
         }
     }
 

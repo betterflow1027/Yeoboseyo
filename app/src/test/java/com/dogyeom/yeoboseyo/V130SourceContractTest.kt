@@ -163,7 +163,7 @@ class V130SourceContractTest {
     @Test
     fun `geometry formulas live in pure SpiderWebGeometry`() {
         val code = codeOnly(spider)
-        assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 2.2f"))
+        assertTrue(code.contains("const val DRAG_SPAN_FACTOR = 1.6f")) // v1.5.1: 2.2 → 1.6
         assertTrue(code.contains("const val WEB_MAX_ALPHA = 0.96f"))
         assertTrue(code.contains("const val RADIAL_COUNT = 12"))
         assertTrue(code.contains("const val RING_COUNT = 8"))
@@ -269,7 +269,7 @@ class V130SourceContractTest {
         assertTrue(code.contains("SpiderWebGeometry.webFade(spiderLandElapsed)"))
         // 드래그 시작 기준점·가장자리 앵커 저장
         assertTrue(code.contains("dragStartCx = cx"))
-        assertTrue(code.contains("val anchor = webAnchorForEdge(dockEdge, cx, cy, sw.toFloat(), sh.toFloat())"))
+        assertTrue(code.contains("val anchor = webAnchorForEdge(dockEdge, cx, cy, fw.toFloat(), fh.toFloat())")) // v1.5.1: 프레임 좌표계
         assertTrue(code.contains("updateSpiderDrag(cx, cy, r)"))
         // 착지 순간 모핑 복귀·웹 페이드아웃 시작
         assertTrue(code.contains("if (spiderInFlight && !spiderLanded)"))
