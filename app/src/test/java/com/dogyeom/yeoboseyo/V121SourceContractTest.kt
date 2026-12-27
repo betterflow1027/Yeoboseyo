@@ -124,9 +124,11 @@ class V121SourceContractTest {
     }
 
     @Test
-    fun `version is bumped to 1 point 2 point 1 with version code 6`() {
+    fun `version is bumped past 1 point 2 point 1`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 6"))
-        assertTrue(g.contains("versionName = \"1.2.1\""))
+        val code = Regex("versionCode\\s*=\\s*(\\d+)").find(g)?.groupValues?.get(1)?.toIntOrNull()
+        val name = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(g)?.groupValues?.get(1)
+        assertTrue("versionCode 는 6 보다 커야 한다", code != null && code > 6)
+        assertTrue("versionName 이 1.2.1 에서 올라가야 한다", name != null && name != "1.2.1")
     }
 }

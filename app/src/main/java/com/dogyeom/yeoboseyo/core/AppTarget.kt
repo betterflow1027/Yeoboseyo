@@ -80,7 +80,9 @@ data class AppSettings(
     /** 1.1.0 컬러 피커 '최근에 사용한 색상'(최신순 최대 5개). */
     val recentColorHexes: List<String> = emptyList(),
     /** 1.2.0 버블을 5초 동안 꾹 누르면 앱 설정 화면을 연다(기본 ON). */
-    val longPressSettingsEnabled: Boolean = true
+    val longPressSettingsEnabled: Boolean = true,
+    /** 1.3.0 버블을 끌면 물방울이 거미로 변신해 거미줄을 타고 이동한다(기본 ON). OFF면 v1.2.1 물방울 그대로. */
+    val spiderDragEnabled: Boolean = true
 ) {
     fun sanitized(): AppSettings = copy(
         bubbleSizePct = bubbleSizePct.coerceIn(MIN_SIZE_PCT, MAX_SIZE_PCT),
@@ -99,8 +101,8 @@ data class AppSettings(
 }
 
 object SettingsCodec {
-    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: +3필드 = 11 → 1.2.0: longPressSettingsEnabled 추가 = 12). */
-    const val FIELD_COUNT = 12
+    /** 현재 저장 필드 수(1.0.1: 8필드 → 1.1.0: +3필드 = 11 → 1.2.0: +1필드 = 12 → 1.3.0: spiderDragEnabled 추가 = 13). */
+    const val FIELD_COUNT = 13
 
     fun encode(s: AppSettings): String {
         val v = s.sanitized()
@@ -113,7 +115,8 @@ object SettingsCodec {
             v.accentColorHex,
             v.shareUiMode.token,
             v.recentColorHexes.joinToString(","),
-            if (v.longPressSettingsEnabled) 1 else 0
+            if (v.longPressSettingsEnabled) 1 else 0,
+            if (v.spiderDragEnabled) 1 else 0
         ).joinToString("|")
     }
 
@@ -139,7 +142,9 @@ object SettingsCodec {
                 p.getOrNull(10)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
             ),
             // v1.1.1 이하 저장값(11필드)에는 이 필드가 없음 → 기본 ON(true)으로 안전 복원
-            longPressSettingsEnabled = (p.getOrNull(11)?.toIntOrNull() ?: 1) != 0
+            longPressSettingsEnabled = (p.getOrNull(11)?.toIntOrNull() ?: 1) != 0,
+            // v1.2.1 이하 저장값(7·8·11·12필드)에는 이 필드가 없음 → 기본 ON(true)으로 안전 복원
+            spiderDragEnabled = (p.getOrNull(12)?.toIntOrNull() ?: 1) != 0
         ).sanitized()
     }
 }

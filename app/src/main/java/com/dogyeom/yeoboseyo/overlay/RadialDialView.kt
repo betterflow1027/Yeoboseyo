@@ -36,7 +36,11 @@ data class DialEntry(
  * 초컴팩트 한 손 부채꼴 다이얼 오버레이 뷰(전체 화면 한 장).
  *  - 버블 중심에서 [DialLayout] 이 계산한 93dp 부채꼴 호 위에 항목을 그린다.
  *  - 아이콘을 톡 탭하거나, 엄지를 밀어 하이라이트한 뒤 손을 떼면 그 항목 선택.
- *  - 바깥쪽 빈 영역 · ✕ · 가운데 버블을 탭하면 닫는다.
+ *  - 바깥쪽 빈 영역 · ✕ 를 탭하면 닫는다.
+ *  - **v1.3.0**: 다이얼이 열린 뒤 가운데 버블(보이스 펄스 라인)을 한 번 더 탭하면 [onCenterTap]
+ *    (설정 화면 바로 열기). 다이얼을 여는 첫 길게 누르기 터치의 UP 이 아니라, 열린 뒤의 새 DOWN→UP 탭만 받는다.
+ *  - **v1.3.0 라벨 겹침 수정**: 비선택 아이템은 원형 아이콘만 깔끔하게 그리고, 손가락이 닿은(하이라이트된)
+ *    항목 하나만 중심 버블 위 이름 배지로 강조한다 — 라벨이 아래 아이콘을 침범하지 않는다.
  *  - 가운데 버블 위에 인식된 텍스트 말풍선이 붙는다.
  */
 @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -47,7 +51,8 @@ class RadialDialView(
     accentArgb: Int,
     message: String,
     private val onSelect: (Int) -> Unit,
-    private val onDismiss: () -> Unit
+    private val onDismiss: () -> Unit,
+    private val onCenterTap: () -> Unit = onDismiss
 ) : View(context) {
 
     private companion object {
@@ -61,6 +66,7 @@ class RadialDialView(
     private var messageText: String = message
     private var highlighted = -1
     private var downOnClose = false
+    private var downOnCenter = false
     private var downOutside = false
 
     private val d: Float get() = resources.displayMetrics.density
@@ -72,10 +78,6 @@ class RadialDialView(
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(10f, 10f), 0f)
     }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        textSize = 11f * context.resources.displayMetrics.scaledDensity
-    }
     private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         color = Color.WHITE
@@ -84,6 +86,12 @@ class RadialDialView(
     private val bubbleTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#111827")
         textSize = 13f * context.resources.displayMetrics.scaledDensity
+    }
+    /** v1.3.0: 선택(하이라이트)된 항목 이름 배지 글자. */
+    private val selectionBadgeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 13f * context.resources.displayMetrics.scaledDensity
+        isFakeBoldText = true
     }
     private val iconRect = Rect()
 
@@ -169,10 +177,14 @@ class RadialDialView(
             MotionEvent.ACTION_DOWN -> {
                 val hit = RadialDialGeometry.hitTest(layout, x, y, slop)
                 downOnClose = false
+                downOnCenter = false
                 downOutside = false
                 highlighted = if (hit >= 0) hit else -1
                 if (hit < 0) {
-                    if (isOnClose(x, y) || isOnCenter(x, y)) {
+                    if (isOnCenter(x, y)) {
+                        // v1.3.0: 가운데 버블 탭 → 설정 화면 바로 열기(설정 토글 ON 시)
+                        downOnCenter = true
+                    } else if (isOnClose(x, y)) {
                         downOnClose = true
                     } else {
                         downOutside = RadialDialGeometry.isOutside(layout, x, y)
@@ -183,6 +195,11 @@ class RadialDialView(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (downOnClose) return true
+                if (downOnCenter) {
+                    // 손가락이 중심 버블 밖으로 벗어나면 중심 탭 취소
+                    if (!isOnCenter(x, y)) downOnCenter = false
+                    return true
+                }
                 val hit = RadialDialGeometry.hitTest(layout, x, y, slop + dp(2f))
                 if (hit >= 0) {
                     if (highlighted != hit) {
@@ -199,15 +216,18 @@ class RadialDialView(
             }
             MotionEvent.ACTION_UP -> {
                 val hit = highlighted
-                val close = downOnClose || isOnClose(x, y)
+                val close = downOnClose || (!downOnCenter && isOnClose(x, y))
+                val center = downOnCenter && isOnCenter(x, y)
                 val outside = downOutside
                 highlighted = -1
                 downOnClose = false
+                downOnCenter = false
                 downOutside = false
                 invalidate()
                 performClick()
                 when {
                     hit >= 0 -> onSelect(hit)
+                    center -> onCenterTap()
                     close -> onDismiss()
                     outside -> onDismiss()
                 }
@@ -216,6 +236,7 @@ class RadialDialView(
             MotionEvent.ACTION_CANCEL -> {
                 highlighted = -1
                 downOnClose = false
+                downOnCenter = false
                 downOutside = false
                 invalidate()
                 return true
@@ -241,6 +262,7 @@ class RadialDialView(
         drawCenterBubble(canvas)
         drawCloseBadge(canvas)
         drawSpeechBubble(canvas)
+        drawSelectionBadge(canvas)
     }
 
     private fun drawGuideArcs(canvas: Canvas) {
@@ -307,14 +329,46 @@ class RadialDialView(
                 val baseY = slot.y - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(entry.label.take(1), slot.x, baseY, badgeTextPaint)
             }
-            // 라벨(어두운 그림자 + 밝은 글자)
-            val labelY = slot.y + r + dp(14f)
-            labelPaint.isFakeBoldText = selected
-            labelPaint.color = 0x99000000.toInt()
-            canvas.drawText(entry.label, slot.x + dp(0.6f), labelY + dp(1.2f), labelPaint)
-            labelPaint.color = if (selected) ColorMath.onDark(accent) else Color.parseColor("#F1F5F9")
-            canvas.drawText(entry.label, slot.x, labelY, labelPaint)
+            // v1.3.0: 비선택 아이템 아래 라벨을 상시로 그리지 않는다 — 아래 아이콘을 가리던 겹침 제거.
+            // 선택된 항목의 전체 이름은 중심 버블 위 이름 배지([drawSelectionBadge])로 또렷하게 보여 준다.
         }
+    }
+
+    /**
+     * v1.3.0: 선택(하이라이트)된 항목 하나의 이름을 중심 버블(또는 말풍선) 바로 위 알약 배지로 강조한다.
+     * 부채꼴 아이콘들은 중심에서 위/아래 ±70° 안쪽에만 있으므로 위쪽 배지와 겹치지 않는다.
+     */
+    private fun drawSelectionBadge(canvas: Canvas) {
+        val index = highlighted
+        if (index < 0) return
+        val entry = entries.getOrNull(index) ?: return
+        val label = entry.label
+        if (label.isBlank()) return
+        val dm = resources.displayMetrics
+        selectionBadgeTextPaint.textSize = 13f * dm.scaledDensity
+        val maxTextW = (layout.screenW - dp(2f * RadialDialGeometry.BADGE_SCREEN_MARGIN_DP + 32f)).coerceAtLeast(dp(60f))
+        val textW = min(selectionBadgeTextPaint.measureText(label), maxTextW)
+        val padH = dp(14f)
+        val badgeH = dp(30f)
+        val badgeW = textW + padH * 2f
+        val bubble = speechBubbleRect()
+        val centerHalf = max(layout.bubbleRadiusPx, bubble?.height()?.div(2f) ?: 0f)
+        val (bx, by) = RadialDialGeometry.selectionBadgeCenter(layout, badgeW, badgeH, dm.density, centerHalf)
+        val rect = RectF(bx - badgeW / 2f, by - badgeH / 2f, bx + badgeW / 2f, by + badgeH / 2f)
+        // 그림자 + 알약 배지(테마 포인트 색)
+        circlePaint.color = 0x40000000
+        canvas.drawRoundRect(RectF(rect.left, rect.top + dp(1.5f), rect.right, rect.bottom + dp(1.5f)), badgeH / 2f, badgeH / 2f, circlePaint)
+        circlePaint.color = accent
+        canvas.drawRoundRect(rect, badgeH / 2f, badgeH / 2f, circlePaint)
+        ringPaint.color = OverlayColors.White60
+        ringPaint.strokeWidth = dp(1.2f)
+        canvas.drawRoundRect(rect, badgeH / 2f, badgeH / 2f, ringPaint)
+        // 글자(넘치면 말줄임)
+        val shown = TextUtils.ellipsize(label, selectionBadgeTextPaint, textW, TextUtils.TruncateAt.END).toString()
+        selectionBadgeTextPaint.color = ColorMath.onAccent(accent)
+        val fm = selectionBadgeTextPaint.fontMetrics
+        val baseY = by - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(shown, bx, baseY, selectionBadgeTextPaint)
     }
 
     private fun drawCenterBubble(canvas: Canvas) {

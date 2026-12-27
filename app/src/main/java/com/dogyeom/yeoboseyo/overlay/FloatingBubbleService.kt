@@ -60,6 +60,7 @@ import com.dogyeom.yeoboseyo.core.RecognizerText
 import com.dogyeom.yeoboseyo.core.ShareChip
 import com.dogyeom.yeoboseyo.core.ShareRowOps
 import com.dogyeom.yeoboseyo.core.ShareUiMode
+import com.dogyeom.yeoboseyo.core.SpiderWebGeometry
 import com.dogyeom.yeoboseyo.core.SquashStretch
 import com.dogyeom.yeoboseyo.core.WallSnapMotion
 import com.dogyeom.yeoboseyo.core.YeoboseyoPalette
@@ -96,6 +97,10 @@ class FloatingBubbleService : Service(), RecognitionListener {
         private const val FRAME_MS = 16L
         /** 벽 착지 후 필렛이 차오르는 시간(초). */
         private const val FILLET_RAMP_SEC = 0.12f
+        /** v1.3.0: 드래그 방향을 갱신할 최소 프레임 이동(px) — 손 떨림 무시. */
+        private const val DRAG_DIRECTION_MIN_STEP_PX = 1.0f
+        /** v1.3.0: 손을 뗄 때 방향을 갱신할 최소 속도(px/s). */
+        private const val RELEASE_DIRECTION_MIN_VELOCITY = 120f
 
         @Volatile
         var isRunning: Boolean = false
@@ -136,6 +141,41 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private var snapFillet: Float = 0f
     private var frameScheduled = false
     private var lastFrameAt = 0L
+
+    // ── v1.3.0: 드래그 거미 웹 변신 ──────────────────────────
+    /** 설정 스위치(기본 ON) — OFF 면 v1.2.1 물방울 그대로. */
+    private var spiderEnabled: Boolean = true
+    /** 손가락으로 끌어당기는 중(거미 진행도 > 0). */
+    private var spiderDragging: Boolean = false
+    /** 손을 뗀 뒤 벽으로 스냅 이동 중(거미 유지). */
+    private var spiderInFlight: Boolean = false
+    /** 벽에 착지한 뒤 모핑 복귀·웹 페이드아웃 진행 중. */
+    private var spiderLanded: Boolean = false
+    /** 0 = 물방울+펄스, 1 = 거미. */
+    private var spiderMorph: Float = 0f
+    /** 0~1 변신 진행도(드래그 거리 기반). */
+    private var spiderProgress: Float = 0f
+    private var spiderReleaseMorph: Float = 0f
+    private var spiderReleaseProgress: Float = 0f
+    /** 1 = 진행도 그대로, 착지 후 1→0 으로 웹 페이드아웃. */
+    private var webFade: Float = 0f
+    /** low-pass 스무딩된 거미 회전 각도(도). */
+    private var spiderRotDeg: Float = 0f
+    private var spiderTargetRotDeg: Float = 0f
+    /** 첫 드래그 방향을 잡았는지 — 첫 방향에서 회전을 바로 맞춘다. */
+    private var spiderRotInit: Boolean = false
+    /** 걷기 흔들림 시간(초). */
+    private var spiderWobbleTime: Float = 0f
+    /** 착지 후 경과 시간(초). */
+    private var spiderLandElapsed: Float = 0f
+    /** 드래그 시작 순간의 버블 중심(px) — 진행도 기준점. */
+    private var dragStartCx: Float = 0f
+    private var dragStartCy: Float = 0f
+    private var lastDragCx: Float = 0f
+    private var lastDragCy: Float = 0f
+    /** 거미 웹 앵커 = 도킹했던 벽 가장자리 부착 지점(px). */
+    private var webAnchorX: Float = 0f
+    private var webAnchorY: Float = 0f
 
     // ── 5초 꾹 누르기 → 설정 ────────────────────────────────
     private val holdGesture = HoldToSettingsGesture()
@@ -346,6 +386,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         filamentFillet = 1f
         squash.reset()
         dockWall = MetaballGeometry.wallFor(lp.x + lp.width / 2f, sw.toFloat())
+        resetSpiderVisual()
         syncMetaballGeometry()
         val cParams = capsuleParams
         val cRoot = capsuleRoot
@@ -411,9 +452,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
         squash.reset()
         wallSnap.cancel()
 
-        // 실제 모양(본체·아이콘·필렛·다리·진행 링)은 전체 화면 비터치 캔버스가 그린다
+        // 실제 모양(본체·아이콘·필렛·다리·진행 링·거미 웹)은 전체 화면 비터치 캔버스가 그린다
         addMetaballView()
         syncMetaballStyle()
+        spiderEnabled = s.spiderDragEnabled
+        resetSpiderVisual()
         syncMetaballGeometry()
     }
 
@@ -522,6 +565,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         // 손을 대는 순간의 벽·도킹 상태를 확정한다(벽에 닿아 있으면 필렛/다리로 이어진다)
                         val (sw, _) = screenSize()
                         val cx = lp.x + lp.width / 2f
+                        val cy = lp.y + lp.height / 2f
                         val r = lp.width / 2f
                         dockWall = MetaballGeometry.wallFor(cx, sw.toFloat())
                         val gap = MetaballGeometry.gapToWall(cx, r, dockWall, sw.toFloat())
@@ -530,6 +574,15 @@ class FloatingBubbleService : Service(), RecognitionListener {
                         filamentFillet = if (attachedToWall) 1f else 0f
                         squash.reset()
                         syncMetaballGeometry()
+
+                        // v1.3.0: 드래그 시작 기준점 · 거미 웹 앵커(도킹했던 벽 가장자리) 저장, 거미 상태 초기화
+                        dragStartCx = cx
+                        dragStartCy = cy
+                        lastDragCx = cx
+                        lastDragCy = cy
+                        webAnchorX = if (dockWall == DockWall.LEFT) 0f else sw.toFloat()
+                        webAnchorY = cy
+                        resetSpiderVisual()
 
                         // 5초 꾹 누르기 상태머신 시작 — 설정 OFF면 진행 링·타이머가 아예 없다(0.4초 다이얼은 그대로)
                         holdGesture.enabled = AppRepository.settings.value.longPressSettingsEnabled
@@ -645,18 +698,139 @@ class FloatingBubbleService : Service(), RecognitionListener {
         val mv = metaballView ?: return
         mv.setPosition(cx, cy)
         mv.setDock(dockWall, attachedToWall, bridgeStretch, filamentFillet)
+        updateSpiderDrag(cx, cy, r)
         ensureFrameLoop()
+    }
+
+    // ── v1.3.0: 드래그 거미 웹 변신 ─────────────────────────
+
+    /**
+     * 드래그 거리·방향으로 거미 변신 진행도와 회전 목표를 갱신한다.
+     *  - 진행도 = SpiderWebGeometry.dragProgress(드래그 시작점에서의 거리, R)
+     *  - 회전 목표 = 이동 방향 atan2(vy, vx) + 90° (첫 방향에서는 스무딩 없이 바로 맞춘다)
+     */
+    private fun updateSpiderDrag(cx: Float, cy: Float, r: Float) {
+        if (!spiderEnabled) return
+        val dist = hypot((cx - dragStartCx).toDouble(), (cy - dragStartCy).toDouble()).toFloat()
+        val p = SpiderWebGeometry.dragProgress(dist, r)
+        val stepX = cx - lastDragCx
+        val stepY = cy - lastDragCy
+        val step = hypot(stepX.toDouble(), stepY.toDouble()).toFloat()
+        lastDragCx = cx
+        lastDragCy = cy
+        if (step >= DRAG_DIRECTION_MIN_STEP_PX) {
+            spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(stepX, stepY)
+            if (!spiderRotInit) {
+                spiderRotDeg = spiderTargetRotDeg
+                spiderRotInit = true
+            }
+        }
+        if (p > 0f) {
+            if (!spiderDragging) {
+                spiderDragging = true
+                spiderWobbleTime = 0f
+            }
+            webFade = 1f
+            spiderProgress = p
+            spiderMorph = p
+            syncSpiderState()
+        }
+    }
+
+    /** 거미·웹 상태를 캔버스에 넘긴다(진행도 × 페이드아웃 알파, 걷기 흔들림 포함). */
+    private fun syncSpiderState() {
+        val v = metaballView ?: return
+        v.setSpiderEnabled(spiderEnabled)
+        val active = spiderDragging || spiderInFlight || spiderLanded
+        val webA = if (spiderEnabled && active) SpiderWebGeometry.webAlpha(spiderProgress) * webFade else 0f
+        val wobble = if (spiderEnabled && (spiderDragging || (spiderInFlight && !spiderLanded))) {
+            SpiderWebGeometry.wobbleDeg(spiderWobbleTime)
+        } else 0f
+        v.setSpider(
+            morph = if (spiderEnabled) spiderMorph else 0f,
+            rotationDeg = spiderRotDeg,
+            wobbleDeg = wobble,
+            webAlpha = webA,
+            webProgress = if (spiderEnabled) spiderProgress else 0f,
+            anchorX = webAnchorX,
+            anchorY = webAnchorY
+        )
+    }
+
+    /** 거미·웹 상태를 모두 초기 상태로 되돌린다(다음 드래그 전 · 스냅 가로채기 · 설정 OFF). */
+    private fun resetSpiderVisual() {
+        spiderDragging = false
+        spiderInFlight = false
+        spiderLanded = false
+        spiderMorph = 0f
+        spiderProgress = 0f
+        spiderReleaseMorph = 0f
+        spiderReleaseProgress = 0f
+        webFade = 0f
+        spiderRotDeg = 0f
+        spiderTargetRotDeg = 0f
+        spiderRotInit = false
+        spiderWobbleTime = 0f
+        spiderLandElapsed = 0f
+        syncSpiderState()
+    }
+
+    /** 설정 스위치 변경 반영 — OFF 로 바뀌면 진행 중인 거미·웹을 즉시 걷어낸다. */
+    private fun syncSpiderSetting(on: Boolean) {
+        val changed = spiderEnabled != on
+        spiderEnabled = on
+        metaballView?.setSpiderEnabled(on)
+        if (changed) {
+            if (!on) resetSpiderVisual()
+            syncSpiderState()
+        }
+    }
+
+    /** 프레임 한 번: 회전 low-pass 스무딩 · 걷기 흔들림 시간 · 착지 후 모핑 복귀와 웹 페이드아웃. */
+    private fun stepSpider(dt: Float) {
+        if (!spiderEnabled) return
+        if (spiderDragging || spiderInFlight) {
+            spiderWobbleTime += dt
+            spiderRotDeg = SpiderWebGeometry.smoothRotationDeg(spiderRotDeg, spiderTargetRotDeg, dt)
+        }
+        if (spiderLanded) {
+            spiderLandElapsed += dt
+            spiderMorph = spiderReleaseMorph * SpiderWebGeometry.morphBack(spiderLandElapsed)
+            webFade = SpiderWebGeometry.webFade(spiderLandElapsed)
+            spiderProgress = spiderReleaseProgress
+            if (spiderLandElapsed >= SpiderWebGeometry.WEB_FADE_SECONDS) {
+                spiderLanded = false
+                spiderInFlight = false
+                spiderMorph = 0f
+                spiderProgress = 0f
+                spiderReleaseMorph = 0f
+                spiderReleaseProgress = 0f
+                webFade = 0f
+                spiderRotDeg = 0f
+                spiderTargetRotDeg = 0f
+                spiderRotInit = false
+                spiderWobbleTime = 0f
+                spiderLandElapsed = 0f
+            }
+        }
+        syncSpiderState()
     }
 
     // ── 물리 프레임 루프 (벽 스냅 스프링 · 스쿼시/스트레치) ─────
 
     private fun ensureFrameLoop() {
         if (frameScheduled || stopping) return
-        if (!wallSnap.active && squash.isSettled) return
+        if (!wallSnap.active && squash.isSettled && !spiderAnimating) return
         frameScheduled = true
         lastFrameAt = SystemClock.uptimeMillis()
         main.postDelayed(frameRunnable, FRAME_MS)
     }
+
+    /** v1.3.0: 거미·웹 프레임 루프가 필요한 동안(드래그 중 진행도 > 0 · 스냅 비행 · 착지 복귀/페이드). */
+    private val spiderAnimating: Boolean
+        get() = spiderEnabled && (
+            (spiderDragging && spiderProgress > 0f) || spiderInFlight || spiderLanded
+        )
 
     private fun stepFrame() {
         if (stopping) return
@@ -665,8 +839,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
         lastFrameAt = now
         squash.step(dt)
         if (wallSnap.active) stepWallSnap(dt)
+        stepSpider(dt)
         metaballView?.setSquash(squash.scaleX, squash.scaleY)
-        if ((wallSnap.active || !squash.isSettled) && !frameScheduled) {
+        if ((wallSnap.active || !squash.isSettled || spiderAnimating) && !frameScheduled) {
             frameScheduled = true
             main.postDelayed(frameRunnable, FRAME_MS)
         }
@@ -689,6 +864,22 @@ class FloatingBubbleService : Service(), RecognitionListener {
         snapFillet = 0f
         squash.reset()
         wallSnap.start(lp.x.toFloat(), lp.y.toFloat(), vx, vy, snapped.first, snapped.second, wall)
+        // v1.3.0: 거미로 변신한 채 날아간다 — 착지하면 물방울로 모핑 복귀하며 웹이 사라진다
+        if (spiderEnabled && spiderMorph > 0.001f) {
+            spiderDragging = false
+            spiderInFlight = true
+            spiderLanded = false
+            spiderReleaseMorph = spiderMorph
+            spiderReleaseProgress = spiderProgress
+            webFade = 1f
+            spiderLandElapsed = 0f
+            if (hypot(vx.toDouble(), vy.toDouble()).toFloat() >= RELEASE_DIRECTION_MIN_VELOCITY) {
+                spiderTargetRotDeg = SpiderWebGeometry.targetRotationDeg(vx, vy)
+            }
+            syncSpiderState()
+        } else {
+            resetSpiderVisual()
+        }
         syncMetaballGeometry()
         ensureFrameLoop()
     }
@@ -701,6 +892,11 @@ class FloatingBubbleService : Service(), RecognitionListener {
             // 벽에 닿는 순간: 가로 찌그러짐(스쿼시)·세로 늘어남 + 짧은 진동 + 필렛이 차오르기 시작
             squash.impact(impact)
             vibrateLight()
+        }
+        if (wallSnap.landed && spiderInFlight && !spiderLanded) {
+            // v1.3.0: 벽에 찰싹 붙는 순간 — 거미→물방울 모핑 복귀와 거미 웹 페이드아웃이 시작된다
+            spiderLanded = true
+            spiderLandElapsed = 0f
         }
         if (wallSnap.landed) snapFillet = (snapFillet + dt / FILLET_RAMP_SEC).coerceAtMost(1f)
         // 도킹 목표 x 는 벽 밖(왼쪽 -inset, 오른쪽 sw-size+inset)으로 살짝 나가므로 그만큼도 허용한다
@@ -761,12 +957,34 @@ class FloatingBubbleService : Service(), RecognitionListener {
         openDial(DialMode.PRESELECT)
     }
 
+    /**
+     * v1.3.0: 다이얼이 열린 상태에서 가운데 버블(펄스 라인)을 한 번 더 탭 → 설정 화면 바로 열기.
+     * 5초 꾸 누르기와 같은 [AppSettings.longPressSettingsEnabled] 토글을 따른다. OFF 면 기존처럼 다이얼만 닫는다.
+     * 다이얼을 여는 첫 길게 누르기 터치의 UP 은 다이얼 뷰가 받지 않으므로(새 DOWN→UP 탭만 받음) 바로 열리지 않는다.
+     */
+    private fun onDialCenterTap() {
+        val enabled = AppRepository.settings.value.longPressSettingsEnabled
+        closeDial()
+        if (!enabled) return
+        vibrateLight()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+            putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+        }
+        runCatching { startActivity(intent) }
+    }
+
     /** 설정 슬라이더(크기·투명도)와 테마 컬러를 실행 중인 버블·파형·다이얼에 바로 반영한다. */
     private fun applyAppearance() {
         val s = AppRepository.settings.value
         val accent = accentArgb()
         waveform?.setAccentColor(ColorMath.onDark(accent))
         dialView?.setAccent(accent)
+        syncSpiderSetting(s.spiderDragEnabled)
         val view = bubbleView ?: return
         val lp = bubbleParams ?: return
         val sizePx = bubbleDiameterPx(s.bubbleSizePct)
@@ -792,6 +1010,12 @@ class FloatingBubbleService : Service(), RecognitionListener {
         wallSnap.cancel()
         main.removeCallbacks(frameRunnable)
         frameScheduled = false
+        spiderDragging = false
+        spiderInFlight = false
+        spiderLanded = false
+        spiderMorph = 0f
+        spiderProgress = 0f
+        webFade = 0f
         removeMetaballWindow()
         val view = bubbleView ?: return
         bubbleView = null
@@ -802,8 +1026,31 @@ class FloatingBubbleService : Service(), RecognitionListener {
     private fun onBubbleTap() {
         when (state) {
             CapsuleState.HIDDEN -> openCapsule()
-            CapsuleState.LISTENING, CapsuleState.DONE, CapsuleState.EMPTY -> restartListening()
+            // v1.3.0: '듣고 있어요…' 중 버블을 한 번 더 탭 → 인식을 마무리하고 다이얼을 바로 연다
+            CapsuleState.LISTENING -> finishListeningToDial()
+            CapsuleState.DONE, CapsuleState.EMPTY -> restartListening()
         }
+    }
+
+    /**
+     * v1.3.0: STT('듣고 있어요…') 진행 중 버블 1탭 — 인식 캡슐의 '완료'와 같은 종료를 하되 다이얼을 바로 연다.
+     *  - 인식된 텍스트(부분 결과 포함)가 있으면: completeWith(text) — 히스토리 기록 후 설정된 공유 UI(기본 부채꼴 다이얼)를 연다.
+     *  - 아직 아무 말도 못 들었으면: 인식을 깔끔하게 취소하고 빈 부채꼴 다이얼(PRESELECT — 앱을 고르면 바로 말하기,
+     *    가운데 버블 탭 → 설정)을 연다.
+     */
+    private fun finishListeningToDial() {
+        val current = recognizerText.current().trim()
+        if (current.isNotEmpty()) {
+            completeWith(current)
+            return
+        }
+        stopRecognition(cancel = true)
+        recognizerText.reset()
+        finalText = ""
+        pendingTarget = null
+        removeCapsuleWindow()
+        state = CapsuleState.HIDDEN
+        if (dialView == null) openDial(DialMode.PRESELECT)
     }
 
     // ── 캡슐 열기/닫기 ──────────────────────────────────────
@@ -1388,7 +1635,8 @@ class FloatingBubbleService : Service(), RecognitionListener {
             accentArgb = accentArgb(),
             message = if (mode == DialMode.AFTER_STT) finalText else "",
             onSelect = { index -> onDialSelect(index) },
-            onDismiss = { closeDial() }
+            onDismiss = { closeDial() },
+            onCenterTap = { onDialCenterTap() }
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -1418,7 +1666,7 @@ class FloatingBubbleService : Service(), RecognitionListener {
         metaballView?.setDialOverlay(false)
     }
 
-    /** ✕ · 바깥쪽 빈 영역 · 가운데 버블 탭으로 닫기 — 아무 것도 보내지 않는다. */
+    /** ✕ · 바깥쪽 빈 영역으로 닫기 — 아무 것도 보내지 않는다. (가운데 버블 탭은 [onDialCenterTap] — 설정 열기) */
     private fun closeDial() {
         removeDialWindow()
         dialChips = emptyList()

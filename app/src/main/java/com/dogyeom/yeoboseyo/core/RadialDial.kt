@@ -50,8 +50,8 @@ object RadialDialGeometry {
     const val MIN_SWEEP_DEG = 120f
     const val MAX_SWEEP_DEG = 140f
     const val BASE_SWEEP_DEG = 130f
-    const val ITEM_DIAMETER_DP = 42f
-    const val TWO_RING_ITEM_DIAMETER_DP = 40f
+    const val ITEM_DIAMETER_DP = 40f
+    const val TWO_RING_ITEM_DIAMETER_DP = 38f
     const val TWO_RING_THRESHOLD = 7
     const val MAX_ITEMS = 12 // 클립보드 1 + 최근 앱 최대 10 + 기타 1
     const val EDGE_MARGIN_DP = 4f
@@ -59,8 +59,12 @@ object RadialDialGeometry {
     const val BOTTOM_RESERVED_DP = 48f
     const val HIT_SLOP_DP = 10f
     const val OUTSIDE_MARGIN_DP = 14f
-    /** 겹침 방지 비교에 쓰는 최소 간격 여유분(dp). */
-    private const val GAP_EXTRA_DP = 2f
+    /** 겹침 방지 비교에 쓰는 최소 간격 여유분(dp) — 칩 사이 숨 쉴 틈(v1.3.0: 2 → 6dp). */
+    private const val GAP_EXTRA_DP = 6f
+    /** 선택 항목 이름 배지와 중심 버블(또는 말풍선) 사이 여백(dp). */
+    const val BADGE_GAP_DP = 10f
+    /** 배지와 화면 가장자리 사이 최소 여백(dp). */
+    const val BADGE_SCREEN_MARGIN_DP = 8f
 
     fun sideFor(bubbleCenterX: Float, screenW: Float): DialSide =
         if (bubbleCenterX >= screenW / 2f) DialSide.LEFT else DialSide.RIGHT
@@ -167,5 +171,49 @@ object RadialDialGeometry {
             }
         }
         return if (min == Float.MAX_VALUE) 0f else min
+    }
+
+    /** 인접한 두 칩 원 사이의 최소 가장자리 여백(dp) — 칩 지름을 뺀 값. */
+    fun minChipGapDp(layout: DialLayout, density: Float): Float {
+        val d = if (density > 0f) density else 1f
+        val chipDiameterDp = layout.itemRadiusPx * 2f / d
+        return minCenterDistanceDp(layout, density) - chipDiameterDp
+    }
+
+    /**
+     * 선택(하이라이트)된 항목의 이름 배지 중심 좌표(px).
+     *  - 부채꼴 칩·중심 버블 어느 것과도 절대 겹치지 않게 **부채꼴 전체의 가장 위쪽 끝보다 위**에 둔다.
+     *    (가로로는 중심 버블 x 기준, 화면 좌우 여백 안으로 가둔다)
+     *  - 위 공간이 모자라면(화면 위쪽에 붙은 버블) 부채꼴 가장 아래쪽 끝 아래로 내린다.
+     *  - 전체 배지 사각형은 화면 안에 들어온다.
+     *  - [centerHalfHeightPx] 는 중심 버블 또는 인식 텍스트 말풍선의 반높이(px).
+     */
+    fun selectionBadgeCenter(
+        layout: DialLayout,
+        badgeW: Float,
+        badgeH: Float,
+        density: Float,
+        centerHalfHeightPx: Float = layout.bubbleRadiusPx
+    ): Pair<Float, Float> {
+        val d = if (density > 0f) density else 1f
+        val gap = BADGE_GAP_DP * d
+        val margin = BADGE_SCREEN_MARGIN_DP * d
+        val halfW = badgeW / 2f
+        val minX = margin + halfW
+        val maxX = layout.screenW - margin - halfW
+        val x = if (maxX >= minX) layout.centerX.coerceIn(minX, maxX) else layout.screenW / 2f
+
+        // 1순위: 부채꼴(모든 칩 + 중심 버블·말풍선)의 가장 위쪽 끝보다 위 — 어떤 칩과도 겹침 0
+        var topEdge = layout.centerY - centerHalfHeightPx
+        for (s in layout.slots) topEdge = minOf(topEdge, s.y - layout.itemRadiusPx)
+        var y = topEdge - gap - badgeH / 2f
+        if (y - badgeH / 2f < margin) {
+            // 위 공간이 모자라면 부채꼴 가장 아래쪽 끝 아래로
+            var bottomEdge = layout.centerY + centerHalfHeightPx
+            for (s in layout.slots) bottomEdge = maxOf(bottomEdge, s.y + layout.itemRadiusPx)
+            y = bottomEdge + gap + badgeH / 2f
+        }
+        y = y.coerceIn(margin + badgeH / 2f, (layout.screenH - margin - badgeH / 2f).coerceAtLeast(margin + badgeH / 2f))
+        return x to y
     }
 }

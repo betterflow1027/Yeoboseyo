@@ -1,15 +1,61 @@
-# 여보세요 (Yeoboseyo) v1.2.1
+# 여보세요 (Yeoboseyo) v1.3.0
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.2.1` (`versionCode 6`)
+- 버전: `1.3.0` (`versionCode 7`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.3.0 변경 사항
+
+> 사용자가 직접 던진 아이디어 — **"붙어 있을 땐 음성 파형인데 끌면 끈끈이에서 거미로 변하면서 화면에는 거미 웹이 생기고 드래그하면 점점 진해지면서 웹을 거미가 타고 움직이는거 어때?"** — 와 실기기 스크린샷 피드백 2건(**"여기서 한번 더 누르면 설정열어줘 5초 기더리는거 너무 오래걸려"**, **"여기서도 한번 더 누르면 더이얼 열어줘"**)을 함께 반영했습니다.
+
+### 1. 🕷️ 드래그 거미 웹 변신 (설정 ON/OFF, 기본 ON)
+- **평소(도킹, 진행도 0)**: v1.2.1 그대로 — 완만한 물방울 도킹 + 보이스 펄스 라인, 거미·웹 없음.
+- **끌어떼면(진행도 0→1)**: 드래그 거리 `dragDist / (R · 2.2)` 를 0..1 로 클램프한 뒤 smoothstep 이징(`SpiderWebGeometry.dragProgress`).
+  - 물방울 본체(알파 `×(1-morph)`, 18% 오므라듦) + 보이스 펄스 아이콘이 **크로스페이드 + 스케일**되며 `drawable-nodpi/ic_bubble_spider.png`(512×512 RGBA, 미니멀 매트 블랙 거미, 원본 픽셀 그대로 `inScaled=false`) **거미**로 변신(시작 스케일 0.55 → 1.0, 비트맵 한 변 = `2.6R`, 두흉부+복부 중심 피벗 `(0.50, 0.585)`).
+  - 액체 다리가 가늘어지다 '톡' 끊기면서 **가느다란 실크 라인**(1.3dp · 살짝 처지는 quadratic, 앵커→거미)이 도킹했던 벽 지점과 거미를 잇습니다.
+  - 거미는 **드래그 방향**(`atan2(vy, vx) + 90°`, −180..180 정규화)으로 **low-pass 스무딩**(`1-e^{-14·dt}`, 최단 경로 각도차)으로 따라가고, **±6° · 2.4Hz 걷기 흔들림**을 더해 살아있게 움직입니다.
+- **화면 거미 웹**: 도킹했던 벽 가장자리 앵커(`webAnchorX/Y`)를 중심으로 화면 안쪽(±74°, 전체 148°)에 **방사형 9가닥 + 오목한 동심 나선 5겹**(`RING_SAG 0.80`)이 펼쳐지며,
+  - 진행도에 따라 **알파 0 → 0.50**(`WEB_MAX_ALPHA`, 요구 0.42~0.55) · 반지름 0.55 → 1.0(최대 `min(화면높이×0.62, max(화면폭×0.96, 8R))`)로 점점 진해집니다.
+  - 선은 1.2dp 안티에일리어싱, **어두운 받침(검정 ×0.45) + 테마 대비 실선(`iconOnAccent` — 기본 차콜 테마 → #E8EAEE)** 2회 그리기로 밝은 앱·어두운 앱 위 모두에서 은은하되 확실히 보입니다.
+  - **장력 휨**: 거미와 가까운 가닥은 `tensionControl` 이차 베지어 제어점이 거미 쪽으로 최대 `0.16R` 당겨지고, 나선 링은 그 휜 가닥 위에 오목하게 이어집니다.
+- **손을 떼면**: 거미로 변신한 채 스냅 비행 → **벽에 찰싹 붙는 순간** 거미→물방울 모핑 복귀(0.16초, smoothstep) + 거미 웹은 **0.40초**에 걸쳐 스르륵 페이드아웃(진행도는 유지된 채 배수만 감소, 60fps 프레임 루프 `spiderAnimating`).
+- **설정 토글**: `AppSettings.spiderDragEnabled: Boolean = true`(기본 ON) · `SettingsCodec` **13필드** 확장(12번째 필드). **v1.0.0(7필드)·v1.0.1(8필드)·v1.1.0/1.1.1(11필드)·v1.2.0/1.2.1(12필드) 저장값은 모두 기본 ON(true)** 으로 안전 복원. 설정 탭에 `드래그 거미 웹 변신` 스위치(보조 문구 `버블을 끌면 거미로 변신해 거미줄을 타고 이동해요`) — OFF 면 거미·웹 없이 v1.2.1 물방울 그대로.
+- **미리보기**: `/workspace/tmp/yeoboseyo-v130-preview.png` (실제 수식 + 실제 거미 PNG 4컷: 평소 → 30% 변신 → 100% 드래그 → 반대벽 착지 복귀).
+
+### 2. 다이얼이 열린 상태에서 가운데 버블을 한 번 더 탭 → 설정 화면 **바로** 열기
+- 실기기 스크린샷: 부채꼴 다이얼 가운데 버블을 보며 **"여기서 한번 더 누르면 설정열어줘 5초 기더리는거 너무 오래걸려"**.
+- `RadialDialView` 의 중심 버블(보이스 펄스 라인, 텍스트 말풍선이 없는 길게 누르기 다이얼)을 **새 DOWN→UP 탭**하면 → 다이얼을 닫고 `MainActivity` 설정 탭(tab 0, `EXTRA_OPEN_SETTINGS`)으로 즉시 이동(`onDialCenterTap`).
+  - 다이얼을 여는 **첫 길게 누르기 터치는 DOWN 이 버블 창에서 시작**하므로 다이얼 뷰는 그 UP 을 받지 않고 → **열린 뒤의 새 탭만** 설정을 엽니다. 손가락이 중심 버블 밖으로 움직이면 취소.
+  - 기존 `longPressSettingsEnabled` 토글을 그대로 따릅니다(OFF 면 중심 탭은 기존처럼 다이얼만 닫음). **5초 꾹 누르기 → 설정 열기**는 그대로 유지(진행 링·5초 트리거·드래그 취소·OFF 시 비활성 전부 보존).
+  - 설정 토글 문구를 `다이얼 중심 버블 탭으로 설정 열기 · 버블 5초 꾹 눌러 설정 열기` — `다이얼이 열린 상태에서 가운데 버블을 한 번 더 누르면 앱 설정이 바로 열려요 / 버블을 떼지 않고 5초 누르면 앱 설정이 열려요` 로 다듬었습니다.
+
+### 3. 부채꼴 다이얼 아이콘·라벨 겹침 수정 (실기기 스크린샷의 라벨 침범 제거)
+- 실기기 스크린샷에서 6개 아이콘이 아래 아이템의 라벨(`클립보드`·`Gemini`·`피클`·`LinkDeck`·`카카오톡`)을 정면으로 덮던 문제.
+- **라벨 상시 표시 제거**: 비선택 아이템 아래 라벨을 아예 그리지 않습니다 — 깔끔한 원형 아이콘만(아이콘이 없는 항목은 첫 글자만 원 안에).
+- **선택 이름 배지**: 손가락이 닿거나 하이라이트된 항목 **하나만** `drawSelectionBadge` 로 알약 배지 강조(테마 포인트 색 + 자동 대비 글자, 이름 전체 — 길면 말줄임).
+  - 배지 위치는 순수 기하 `RadialDialGeometry.selectionBadgeCenter` — **부채꼴 전체(모든 칩 + 중심 버블·말풍선)의 가장 위쪽 끝보다 `BADGE_GAP_DP(10dp)` 위**라 어떤 칩과도 겹침 0%(위 공간이 없으면 부채꼴 아래로). 화면 안으로 클램핑합니다.
+- **칩 슬림화 + 간격 확대**: 칩 지름 42 → **40dp**(2단 바깥 40 → **38dp**), 겹침 방지 여유분 `GAP_EXTRA_DP` 2 → **6dp** → 6개(140°)일 때 인접 칩 가장자리 여백 **5.0dp**(기존 약 2dp), 7개 이상은 기존처럼 2단(93/128dp)에 최소 여백 18dp. 아이콘·카드·여백을 줄여 줍니다.
+- **미리보기**: `/workspace/tmp/yeoboseyo-v130-dial-preview.png` (6개·7개, 선택 배지 포함 — 겹침 0 확인).
+
+### 4. '듣고 있어요…' STT 진행 중 버블을 한 번 더 탭 → 인식 마무리 + 다이얼 즉시 열기
+- 실기기 스크린샷(하단 `듣고 있어요...` 캡슐 + 가장자리 버블): **"여기서도 한번 더 누르면 더이얼 열어줘"**.
+- `onBubbleTap()` 이 `LISTENING` 에서 `finishListeningToDial()` 호출:
+  - **인식된 텍스트(부분 결과 포함)가 있으면**: 캡슐의 `완료` 와 같은 `completeWith(text)` — 히스토리 기록 후 설정된 공유 UI(기본 부채꼴 다이얼 + 텍스트 말풍선)를 바로 엽니다.
+  - **아직 아무 말도 못 들었으면**: 인식을 깔끔하게 취소(`stopRecognition(cancel = true)`)하고 **빈 부채꼴 다이얼(PRESELECT)** 을 엽니다 — 가운데 버블 탭 → 설정, 앱 아이콘 선택 → 바로 말하기, ✕/바깥 탭 → 닫기.
+- 기존 흐름 유지: 대기 중 1탭 → STT 시작 · 0.4초 길게 → 다이얼 먼저 · DONE/EMPTY 에서 1탭 → 다시 듣기.
+
+### 5. 버전·검증
+- 버전 `1.3.0` (`versionCode 7`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`)
+- JVM 단위 테스트 **181건 전부 통과** (v1.2.1 140건 + v1.3.0 신규 41건: `SettingsV130CodecTest` 7 · `SpiderWebGeometryTest` 15 · `RadialDialV130Test` 7 · `V130SourceContractTest` 12). 기존 `CoreLogicTest`·`SettingsV12CodecTest` 의 필드 수(12→13)와 `V121SourceContractTest` 의 버전 고정(→ "1.2.1 이후로 올라갔는지") 3곳만 새 버전에 맞게 갱신했습니다.
+- `lintRelease` **오류 0건** (경고 11건 — 모두 기존 범주: API 레벨 안내·내부 인셋·백업 규칙·불필요한 v26 폴더·시간 경과로 늘어난 GradleDependency. 새 코드 관련 경고 없음)
+- APK: `Yeoboseyo-v1.3.0.apk` — **1,306,611 bytes**, SHA-256 `5ed3c51251d7b293e09d85e413f0df8c8feeb97ac3917071b0b9d88aa4bf9a12`
 
 ## v1.2.1 변경 사항
 
@@ -156,11 +202,15 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 
 [버블 1탭]
    └─ 하단 슬림 인식 캡슐 + SpeechRecognizer(ko-KR) 실시간 인식(파형 + 글자) · '완료'로 바로 정지
+        ├─ '듣고 있어요…' 중 버블을 한 번 더 탭 → 인식 즉시 마무리
+        │     ├─ 인식된 글자가 있으면 → completeWith → 히스토리 기록 → 설정된 공유 UI(기본 부채꼴 다이얼)
+        │     └─ 아직 글자가 없으면 → 인식 취소 → 빈 부채꼴 다이얼(가운데 버블 탭 → 설정 · 아이콘 선택 → 바로 말하기)
         └─ 인식 완료 → 히스토리 기록 + 짧은 진동
              ├─ 설정 '인식 끝나면 기본 공유 시트 바로 열기' ON → 기본 시스템 공유 시트 바로 열기
              ├─ 공유 UI 방식 = 한 손 다이얼(기본) → 캡슐 접힘 → 버블 주변 부채꼴 다이얼 + 텍스트 말풍선
              │     · 아이콘 탭 / 엄지 슬라이드 후 떼기 → 즉시 복사·전송·공유 시트
-             │     · 바깥쪽 빈 영역 · ✕ → 닫기
+             │     · 다이얼이 열린 상태에서 가운데 버블을 한 번 더 탭 → 설정 화면 바로 열기(설정 토글 ON)
+             │     · 손가락이 닿은 항목은 부채꼴 위 이름 배지로 강조 · 바깥쪽 빈 영역 · ✕ → 닫기
              └─ 공유 UI 방식 = 하단 캡슐 → 화면 아래 칩 줄(클립보드 → 최근 앱 → 기타)
 
 [버블 길게 누르기(약 400ms, 이동 없음)]
@@ -175,8 +225,12 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 
 [버블을 가장자리에서 끌어떼기]
    └─ 벽에 붙어 필렛으로 녹아 있음 → 끌면 액체 다리가 늘어남(목 가늘어짐·부착 각도 모임)
+        ├─ 거미 변신(설정 ON, 기본): 드래그 거리/(R·2.2) 0→1 — 물방울+펄스가 크로스페이드+스케일로 거미로 변신,
+        │     앵커→거미 실크 라인 · 도킹한 벽에서 방사형 9가닥+오목 나선 5겹 거미 웹이 점점 진해짐(α 0→0.50)
+        │     · 거미는 드래그 방향으로 회전(low-pass) + ±6° 걷기 흔들림 · 거미 근처 가닥은 장력으로 휨
         └─ 벽~버블 간격 > 반지름 × 2.4: '톡' 끊김(두 박자 진동) + 몸이 탄성으로 원형 복귀 → 자유 드래그
              └─ 손 떼면 속도 반영해 던진 쪽/가까운 벽으로 스프링 스냅 → 착지 스쿼시·스트레치 + 찰랑임 + 필렛
+                  └─ 벽에 찰싹 붙는 순간: 거미→물방울 모핑 복귀(0.16초) · 거미 웹 페이드아웃(0.40초)
 ```
 
 ## 주요 기능
@@ -184,15 +238,15 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 | 영역 | 내용 |
 |---|---|
 | 테마 컬러 | 기본 42번 차콜 그레이 `#1F2937`. 설정 › 테마 컬러 → One UI 스타일 2탭 피커(표준 50색 / 사용자 지정 2D 스펙트럼 + 밝기 + HEX·RGB 편집 + 최근 색 5개). 완료 즉시 버블·파형·다이얼·캡슐·앱 전체 반영 |
-| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이. **쫀득한 메타볼 버블**(벽 도킹 필렛 · 끌어떼면 액체 다리가 늘다 반지름×2.4에서 '톡' 끊김 · 놓으면 속도 반영 반대편/가까운 벽 스프링 스냅 + 착지 스쿼시·스트레치) — 전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스로 그리고 터치 타깃은 기존 버블 크기 창. 드래그·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더, 1탭/길게(400ms)/**5초 꾹 누르면 설정 열기**(ON/OFF) |
+| 플로팅 버튼 | `SYSTEM_ALERT_WINDOW` 오버레이. **쫀득한 메타볼 버블**(벽 도킹 필렛 · 끌어떼면 액체 다리가 늘다 반지름×2.4에서 '톡' 끊김 · 놓으면 속도 반영 반대편/가까운 벽 스프링 스냅 + 착지 스쿼시·스트레치) — 전체 화면 `FLAG_NOT_TOUCHABLE` 캔버스로 그리고 터치 타깃은 기존 버블 크기 창. **드래그하면 거미+거미 웹 변신**(ON/OFF, 기본 ON) · 드래그·위치 저장, 크기 40~100% · 투명도 30~100% 슬라이더, 1탭/길게(400ms)/**STT 중 1탭 → 다이얼 즉시**/**5초 꾹 누르면 설정 열기**(ON/OFF) |
 | 백그라운드 유지 | `FloatingBubbleService` 포그라운드 서비스(`foregroundServiceType="microphone"`), 상시 알림(끄기 액션 포함) |
 | 음성 인식 | `SpeechRecognizer` `ko-KR`, 부분 결과(실시간 표시), 파형은 `onRmsChanged` 반영, 오디오 미저장 |
-| 한 손 다이얼 | 반지름 93dp · 부채꼴 120~140° · 좌우 자동 반전 · 화면 경계 클램핑 · 7개 이상 2단(93/128dp) 겹침 방지 · 탭/드래그 선택 · 바깥 탭/✕ 닫기 · 가운데 텍스트 말풍선 |
+| 한 손 다이얼 | 반지름 93dp · 부채꼴 120~140° · 좌우 자동 반전 · 화면 경계 클램핑 · 칩 40dp(2단 38dp) · 7개 이상 2단(93/128dp) 겹침 방지 · **슬롯 라벨 없음(선택 항목만 부채꼴 위 이름 배지)** · 탭/드래그 선택 · 바깥 탭/✕ 닫기 · **가운데 버블 탭 → 설정 바로 열기** · 가운데 텍스트 말풍선 |
 | 하단 캡슐 모드 | v1.0.1과 동일: `클립보드`(고정 첫 번째) → 최근 앱 → `기타`, 내용이 화면 폭을 넘을 때만 가로 스크롤 |
 | 최근 공유 앱(MRU) | 직접 등록 없음. `기타` = `Intent.createChooser` + `ChooserResultReceiver`가 `EXTRA_CHOSEN_COMPONENT`를 받아 최근 순 저장(최대 10개 기억, 표시 1~10·기본 5) |
 | 직접 공유 | `ACTION_SEND`(`text/plain`)를 해당 컴포넌트/패키지로 호출. 실패 시 클립보드에 복사 + 앱 실행 또는 안내 토스트 |
 | 메인 화면 | 중립 회색 표면 + 현재 테마 포인트 색, `여보세요` 헤더(수화기·파형 심볼), 플로팅 버튼 스위치(위치 유지), 권한 배지 3종, 탭 2개(설정·히스토리), Edge-to-Edge. 컬러 피커·공유 대상·전체 비우기 확인은 모두 **Activity 루트 Box 위 인앱 모달**(BackHandler·스크림 탭·safeDrawing) |
-| 설정 | **테마 컬러**(인앱 모달 피커), **공유 UI 방식**, **버블 5초 꾹 눌러 설정 열기**, 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/길게/5초/메타볼 안내 포함) |
+| 설정 | **테마 컬러**(인앱 모달 피커), **공유 UI 방식**, **다이얼 중심 버블 탭으로 설정 열기 · 버블 5초 꾹 눌러 설정 열기**, **드래그 거미 웹 변신**, 크기·투명도, 최근 앱 표시 개수(1~10)+초기화, 히스토리 자동 기록, 인식 끝나면 기본 공유 시트 바로 열기, 사용법(1탭/STT 중 1탭/길게/5초/거미 웹 안내 포함) |
 | 히스토리 | 최신순 최대 500건, 1탭 복사·공유(클립보드 → 최근 앱 → 기타)·삭제·전체 비우기 |
 
 ## 소스 구조
@@ -200,16 +254,17 @@ v1.2.0 실기기 피드백("동작은 잘하는데 안이쁜거 같아 이상해
 ```
 app/src/main/java/com/dogyeom/yeoboseyo/
 ├─ core/                  (순수 Kotlin — JVM 단위 테스트 대상)
-│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled) · SettingsCodec(12필드, 7/8/11필드 하위호환)
+│  ├─ AppTarget.kt        공유 대상 · MruOps · AppSettings(+accentColorHex·shareUiMode·recentColorHexes·longPressSettingsEnabled·spiderDragEnabled) · SettingsCodec(13필드, 7/8/11/12필드 하위호환)
 │  │                      · HistoryOps/Codec · BubbleGeometry · SharePlanner · ShareRowOps · ClipboardAction · RecognizerText
 │  ├─ ThemeColors.kt      YeoboseyoPalette(50색) · ColorMath(HEX/RGB/HSV·휘도·파생색·iconOnAccent #E8EAEE/자동 대비) · ColorHistoryOps · ShareUiMode
-│  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest)
+│  ├─ RadialDial.kt       RadialDialGeometry(부채꼴 반지름 93dp·120~140°·좌우 반전·경계 클램핑·7개+ 2단·hitTest·minChipGapDp·selectionBadgeCenter)
+│  ├─ SpiderWeb.kt        SpiderWebGeometry(v1.3.0 거미 웹 변신 — dragProgress·webAlpha·webFade·morphBack·targetRotationDeg/smoothRotationDeg·wobbleDeg·radialAngles·ringFractions·tensionControl)
 │  ├─ Metaball.kt         MetaballGeometry(v1.2.1 접선 원호 도킹 ρ·h·θ — 중심 0.92R·필렛 0.92R·벽 접점 1.92R·부착각 90° — · 목 R→0.05R · 끊김 임계값 반지름×2.4 · stretchProgress)
 │  ├─ BubblePhysics.kt    SpringValue · SquashStretch(착지 스쿼시/스트레치·끊김 복귀) · WallSnapMotion(벽 스냅 스프링+착지 판정)
 │  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
 │  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
 ├─ data/                  AppPrefs(SharedPreferences) · AppRepository(Compose 상태 + 즉시 저장)
-├─ overlay/               FloatingBubbleService(버블·메타볼 물리·캡슐·다이얼·STT·길게/5초 누르기) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰) · WaveformView · AppInfoLoader
+├─ overlay/               FloatingBubbleService(버블·메타볼 물리·거미 웹 변신·캡슐·다이얼·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 거미·웹·실크) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지) · WaveformView · AppInfoLoader
 │                         ShareHelper · ChooserResultReceiver · NotificationHelper
 ├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커)
 ├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
@@ -219,6 +274,7 @@ app/src/main/res/
 ├─ drawable/ic_launcher_foreground.xml   차콜 배경 위 흰색 수화기 + 음성 파형
 ├─ drawable/ic_brand_symbol.xml          헤더용 24dp 수화기 + 파형
 ├─ drawable/ic_dial_others.xml           다이얼 '기타' 점 아이콘
+├─ drawable-nodpi/ic_bubble_spider.png   v1.3.0 드래그 거미 에셋(512×512 RGBA, 원본 픽셀 그대로)
 └─ values/colors.xml                     bg #F5F6F8 · icon_bg #1F2937
 ```
 
@@ -232,27 +288,35 @@ export GRADLE_USER_HOME=/workspace/.gradle-home
   :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
 ```
 
-- JVM 단위 테스트 **140건 전부 통과** (v1.2.0 까지 131건 + v1.2.1 신규 9건 — `MetaballGeometryTest` 10→14, `V121SourceContractTest` 5)
-  - 신규: `MetaballGeometryTest` 10(벽 판정·도킹 간격·끊김 임계값 2.4R·stretch 진행도·필렛/다리 파라미터 단조성·필렛 0~1 보정·해제 시 벽 선택) ·
+- JVM 단위 테스트 **181건 전부 통과** (v1.2.1 140건 + v1.3.0 신규 41건 — `SettingsV130CodecTest` 7 · `SpiderWebGeometryTest` 15 · `RadialDialV130Test` 7 · `V130SourceContractTest` 12)
+  - v1.3.0 신규: `SettingsV130CodecTest` 7(spiderDragEnabled 기본 ON · 13필드 인코딩 · OFF 왕복 · v1.2.1 12필드/11·8·7필드 기본 ON · 잘못된 값 폴백) ·
+    `SpiderWebGeometryTest` 15(진행도 0→1 smoothstep·단조·클램프 · 웹 알파 0→0.50 · 페이드아웃 0.40초 · 모핑 복귀 0.16초 · 회전 목표 atan2+90° 정규화 · low-pass 수렴·오버슈트 없음·−180 이음선 최단 경로 · ±6° 2.4Hz 흔들림 · 방사 9가닥 대칭 · 나선 5겹 단조 · 장력 0/방향/한도/안전) ·
+    `RadialDialV130Test` 7(칩 40/38dp · 2~12개 가장자리 여백 ≥2.5dp · 칩-버블 비겹침 · 선택 배지가 부채꼴·버블·말풍선과 겹침 0 · 위 공간 없을 때 아래 폴백 · 배지 간격) ·
+    `V130SourceContractTest` 12(버전 7/1.3.0 · 13필드 토글 · 설정 스위치 문구 · 거미 에셋 512×512 RGBA/원본 디코드 · 평소 → 크로스페이드 변신 · 거미 회전+흔들림+스케일 · 웹 방사·나선·장력 quadratic·실크·두 겹 대비 · 순수 기하 상수 · 서비스 진행도/스무딩/착지 페이드/프레임 루프/OFF 배선 · 다이얼 중심 탭 설정 열기 · STT 중 탭 → 다이얼 · 라벨 제거+선택 배지만)
+  - 기존: `MetaballGeometryTest` 14(벽 판정·도킹 간격·끊김 임계값 2.4R·stretch 진행도·필렛/다리 파라미터 단조성·필렛 0~1 보정·해제 시 벽 선택) ·
     `BubblePhysicsTest` 11(스프링 감쇠·언더댐핑 왕복·큰 dt 안정성 · `SquashStretch` 착지/끊김 복귀/보정 · `WallSnapMotion` 착지 1회·충격 속도·반대편 벽·조용한 착지) ·
     `HoldToSettingsGestureTest` 8(400ms 다이얼 · 1~5초 링 선형 증가 · 5초 트리거 1회·소비 · 드래그 취소 · UP 취소 · OFF 시 링/트리거 비활성(다이얼 유지) · 공존 시나리오) ·
     `SettingsV12CodecTest` 7(기본 ON · 12번째 필드 인코딩 · OFF 왕복 · v1.1.1 11필드/레거시 7·8필드 기본 ON · 잘못된 값 폴백) ·
     `ColorPickerOpsTest` 5(#HEX/R/G/B 초안·범위 검증·최근 색 MRU·완료 즉시 반영+코덱 왕복·취소 유지) ·
     `V12SourceContractTest` 9(별도 Dialog/AlertDialog 창 제거 · BackHandler/스크림 탭/safeDrawing/카드 탭 소비 · 완료 즉시 저장 배선 · 루트 Box 모달·설정 탭 전환 · 5초 토글 · 메타볼 FLAG_NOT_TOUCHABLE 분리 · 5초 트리거 배선 · 드래그 끊김/스쿼시 배선 · MainActivity 인텐트 처리)
-- Android Lint release: **오류 0건** (경고 7건 — v1.1.0/1.1.1과 동일: API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더 권고. 새 경고 없음)
-- 릴리스 APK: `Yeoboseyo-v1.2.1.apk` (**1,188,887 bytes**, 약 1.19MB)
-  - SHA-256 `2213865cc2c53a296471e8274f2b30c489ec24e62c1d92b170495ecc0ea0dbab`
+- Android Lint release: **오류 0건** (경고 11건 — 모두 기존 범주: API 레벨 안내·내부 인셋 리소스·백업 규칙·불필요한 v26 폴더·GradleDependency 4건. v1.3.0 새 코드 관련 경고 없음)
+- 릴리스 APK: `Yeoboseyo-v1.3.0.apk` (**1,306,611 bytes**, 약 1.31MB)
+  - SHA-256 `5ed3c51251d7b293e09d85e413f0df8c8feeb97ac3917071b0b9d88aa4bf9a12`
   - 서명: `apksigner verify` 통과(v2), 인증서 `CN=Yeoboseyo, OU=Dogyeom, O=Dogyeom, L=Seoul, C=KR`
     (SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`, v1.0.0~v1.1.1 과 동일 → 덮어쓰기 업데이트 가능)
   - 서명 키: 저장소 밖 `../.keys/yeoboseyo-release.jks` (`yeoboseyo-keystore.properties`)
-- 빌드 로그: `/workspace/tmp/yeoboseyo-test-121.log`, `/workspace/tmp/yeoboseyo-lint-121.log`, `/workspace/tmp/yeoboseyo-build-121.log`
-- 미리보기: `/workspace/tmp/yeoboseyo-v121-preview.png` (v1.2.1 접선 원호 도킹·펄스 아이콘), 이전 `/workspace/tmp/metaball_preview_single.png` (v1.2.0) — 검증용 Python 미리보기, 앱에는 포함되지 않음
+- 빌드 로그: `/workspace/tmp/yeoboseyo-test-130.log`, `/workspace/tmp/yeoboseyo-lint-130.log`, `/workspace/tmp/yeoboseyo-build-130.log`
+- 미리보기: `/workspace/tmp/yeoboseyo-v130-preview.png` (거미 웹 변신 4컷) · `/workspace/tmp/yeoboseyo-v130-dial-preview.png` (다이얼 6·7개 겹침 0) · 이전 `/workspace/tmp/yeoboseyo-v121-preview.png` — 검증용 Python 미리보기, 앱에는 포함되지 않음
 
 ## 설치 후 실기기에서 확인할 것
 
 에뮬레이터가 없어 실제 기기 동작은 미검증입니다. 갤럭시에서 아래를 확인해 주세요.
 
-0. **v1.2.0 컬러 피커 겹침 재확인**: 3버튼 내비게이션 바에서 설정 › `테마 컬러` → 카드 하단 `취소 | 완료` 가 내비게이션 바 **위로** 올라와 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지, 뒤로 가기·바깥 어두운 곳 탭으로 닫히고 테마 색이 바뀌지 않는지 확인합니다. 같은 모달로 바뀐 `어디로 보낼까요?`·`전체 비우기` 확인창도 같습니다.
+0. **🕷️ v1.3.0 거미 웹 변신**: 버블을 가장자리에서 천천히 끌어당기면 물방울+펄스가 거미로 변하면서(30%쯤에서 반반 크로스페이드) 도킹했던 벽에서 거미줄이 퍼지고 점점 진해지는지(최대 α 0.50) → 다 끌었을 때 매트 블랙 거미가 드래그 방향을 향해 움직이고 살짝 흔들리며 실크 라인이 이어지고 거미 근처 가닥이 휘는지 → 놓아서 반대편 벽에 착지하는 순간 거미가 물방울로 돌아오고 거미줄이 0.4초쯤에 걸쳐 사라지는지 확인합니다. 밝은 앱·어두운 앱 위 모두에서 보이는지, 설정 › `드래그 거미 웹 변신` 을 끄면 거미·웹 없이 기존 물방울만 나오는지 확인합니다.
+0-1. **다이얼 중심 버블 탭 → 설정 열기**: 버블을 0.4초 길게 눌러 다이얼을 띄운 뒤(첫 터치만으로는 설정이 열리면 안 됨) **다이얼이 열린 상태에서 가운데 펄스 버블을 한 번 더 톡 탭**하면 다이얼이 닫히고 `여보세요` 설정 탭이 바로 열리는지 확인합니다. 5초 꾹 누르기 설정을 끄면 중심 탭은 다이얼만 닫는다지 확인합니다.
+0-2. **다이얼 라벨 겹침 0**: 6개 아이템(클립보드·Gemini·피클·LinkDeck·카카오톡·기타)에서 아이콘 아래 라벨이 사라져 깔끔한지, 손가락을 아이콘 위에 대거나 옮기면 부채꼴 **위쪽 알약 배지**에 그 이름이 뜨고 어떤 아이콘도 가리지 않는지, 7개 이상일 때 2단으로 겹치지 않는지 확인합니다.
+0-3. **STT 중 버블 1탭 → 다이얼**: 버블을 1탭해 `듣고 있어요…` 캡슐이 뜬 상태에서 말하는 중/말하기 전에 버블을 한 번 더 탭하면 → 말한 글자가 있으면 인식이 마무리되며 다이얼(또는 설정한 공유 UI)이 바로 뜨는지 → 아무 말도 안 했으면 빈 다이얼이 뜨고 가운데 버블 탭으로 설정을 열거나 앱을 골라 바로 말하기로 이어지는지 확인합니다.
+0-4. **v1.2.0 컬러 피커 겹침 재확인**:: 3버튼 내비게이션 바에서 설정 › `테마 컬러` → 카드 하단 `취소 | 완료` 가 내비게이션 바 **위로** 올라와 눌리는지, `#HEX`·`R/G/B` 입력으로 키보드가 올라오면 입력칸과 버튼이 키보드 위에 보이는지, 뒤로 가기·바깥 어두운 곳 탭으로 닫히고 테마 색이 바뀌지 않는지 확인합니다. 같은 모달로 바뀐 `어디로 보낼까요?`·`전체 비우기` 확인창도 같습니다.
 0-1. **쫀득한 메타볼(v1.2.1)**: 버블이 가장자리에 살짝 파고들어 완만한 물방울 언덕으로 붙어 있고(꺾임·테두리 이음새 없음 · 아이콘은 보이스 펄스 라인) → 끌어당기면 액체 다리가 늘어나다 버블 반지름의 약 2.4배 거리에서 '톡' 끊기며 짧은 두 박자 진동과 함께 원형으로 튕겨 돌아오는지 → 놓으면 던진 쪽(빠르게 던지면 반대편 벽)으로 스프링처럼 날아가 붙으면서 가로로 찌그러졌다 찰랑이며 돌아오는지 확인합니다.
 0-2. **5초 꾹 누르기**: 버블을 떼지 않고 4~5초간 누르고 있으면 0.4초에 다이얼이 뜬 뒤 1초쯤부터 버블 테두리에 원형 진행 링이 차오르고, 5초에 뚜렷한 진동과 함께 `여보세요` 설정 탭이 열리는지 확인합니다. 드래그로 끌기 시작하면 링·타이머가 취소되는지, 설정 › `버블 5초 꾹 눌러 설정 열기` 를 끄면 링·5초 동작이 완전히 사라지고 0.4초 다이얼은 그대로인지 확인합니다.
 1. **아이콘·첫 화면**: 런처에 차콜 그레이 배경 + 흰색 수화기·파형 아이콘으로 보이고, 앱을 열면 헤더·스위치·슬라이더가 차콜 그레이인지 확인합니다.

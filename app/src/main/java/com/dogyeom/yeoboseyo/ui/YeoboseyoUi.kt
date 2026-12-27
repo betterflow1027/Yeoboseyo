@@ -580,10 +580,10 @@ private fun SettingsTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("버블 5초 꾹 눌러 설정 열기", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    Text("다이얼 중심 버블 탭으로 설정 열기 · 버블 5초 꾹 눌러 설정 열기", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "버블을 떼지 않고 5초 누르면 앱 설정이 열려요",
+                        "다이얼이 열린 상태에서 가운데 버블을 한 번 더 누르면 앱 설정이 바로 열려요\n버블을 떼지 않고 5초 누르면 앱 설정이 열려요",
                         fontSize = 12.sp,
                         color = YeoColors.TextDim,
                         lineHeight = 17.sp
@@ -594,6 +594,37 @@ private fun SettingsTab(
                     checked = settings.longPressSettingsEnabled,
                     onCheckedChange = { on ->
                         AppRepository.updateSettings(context) { it.copy(longPressSettingsEnabled = on) }
+                    },
+                    colors = accentSwitchColors()
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // ── v1.3.0: 드래그 거미 웹 변신 ──
+        SectionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("드래그 거미 웹 변신", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YeoColors.TextMain)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "버블을 끌면 거미로 변신해 거미줄을 타고 이동해요",
+                        fontSize = 12.sp,
+                        color = YeoColors.TextDim,
+                        lineHeight = 17.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = settings.spiderDragEnabled,
+                    onCheckedChange = { on ->
+                        AppRepository.updateSettings(context) { it.copy(spiderDragEnabled = on) }
                     },
                     colors = accentSwitchColors()
                 )
@@ -795,12 +826,12 @@ private fun SettingsTab(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "1. 다른 화면에서 마이크 버블을 한 번 누르고 말하세요 — 1탭: 말하고 고르기\n" +
-                        "2. 말이 끝나면 엄지 반경 안의 부채꼴 다이얼이 펼쳐져요. 아이콘을 톡 누르거나 엄지로 밀었다 떼면 바로 복사·전송\n" +
+                        "2. 말이 끝나면 엄지 반경 안의 부채꼴 다이얼이 펼쳐져요. 아이콘을 톡 누르거나 엄지로 밀었다 떼면 바로 복사·전송 (손가락이 닿은 항목 이름은 다이얼 위쪽 이름 배지로 보여요)\n" +
                         "3. 버블을 길게 누르면 다이얼이 먼저 떠요 — 길게 누르기: 고르고 바로 말하기(고른 곳으로 끝나자마자 전송)\n" +
                         "4. '${ShareRowOps.CLIPBOARD_LABEL}'는 복사, 최근 앱은 바로 전송, '${ShareRowOps.OTHERS_LABEL}'는 공유 시트를 열어요\n" +
                         "5. 공유 UI 방식을 '${ShareUiMode.CAPSULE.label}'로 바꾸면 말이 끝난 뒤 화면 아래 칩 줄에서 골라요\n" +
-                        "6. 버블은 화면 가장자리에 쫀득하게 붙어 있어요 — 끌어당기면 액체처럼 늘어나다 '톡' 떨어지고, 놓으면 가까운(또는 던진 쪽) 벽으로 찰랑이며 붙어요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요\n" +
-                        "7. 버블을 떼지 않고 5초 동안 꾹 누르고 있으면 이 설정 화면이 열려요 (위 '버블 5초 꾹 눌러 설정 열기'에서 끌 수 있어요)",
+                        "6. 버블은 화면 가장자리에 쫀득하게 붙어 있어요 — 끌어당기면 물방울이 거미로 변신해 도킹했던 벽에서 거미줄이 퍼지고 점점 진해지며, 놓으면 가까운(또는 던진 쪽) 벽으로 찰랑이며 붙어 물방울로 돌아와요 · 테마 컬러는 위 '테마 컬러'에서 언제든 바꿔요 (거미 변신은 위 '드래그 거미 웹 변신'에서 끌 수 있어요)\n" +
+                        "7. '듣고 있어요…' 중 버블을 한 번 더 누르면 인식을 마치고 다이얼이 바로 열려요 · 다이얼이 열린 상태에서 가운데 버블을 한 번 더 누르면 이 설정 화면이 바로 열려요 (버블을 떼지 않고 5초 동안 꾹 눌러도 열려요 · 위 토글에서 끌 수 있어요)",
                     fontSize = 12.sp,
                     color = accent.ink,
                     lineHeight = 19.sp
