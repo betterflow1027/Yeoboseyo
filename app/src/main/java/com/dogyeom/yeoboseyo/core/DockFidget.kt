@@ -9,7 +9,7 @@ import kotlin.math.sin
  *
  *  - [active] 지금 꼼지락 중인지 · [progress] 0(내밀기 시작) → 1(쏙 들어감)
  *  - [legA]/[legB] 내미는 다리 끝 번호 0..7(왼쪽 0..3 위→아래 · 오른쪽 4..7 위→아래, [legB] = -1 이면 한 개만)
- *  - [extend] 0~1 내민 정도(물방울 가장자리 밖으로 살짝 튀어나온다)
+ *  - [extend] 0~1 내민 정도(물방울 가장자리 밖으로 크게 튀어나온다 — v1.5.6 확대)
  */
 data class FidgetPose(
     val active: Boolean = false,
@@ -27,28 +27,47 @@ object DockFidgetSpec {
     /** 평소 도킹 상태에서 다음 꼼지락까지의 랜덤 대기(초) — 6~10초에 한 번. */
     const val MIN_INTERVAL_SEC = 6f
     const val MAX_INTERVAL_SEC = 10f
-    /** 한 번 내밀었다 들어가는 시간(초). */
-    const val DURATION_SEC = 0.9f
+    /** v1.5.6: 한 번 내밀었다 까딱까딱 흔들고 들어가는 시간(초) — 0.9 → 1.0초. */
+    const val DURATION_SEC = 1.0f
     /** 다리 끝 개수(왼 4 + 오 4). */
     const val LEG_COUNT = 8
-    /** 꼼지락 시작 반지름 비율 — 물방울 가장자리 안쪽에서 시작. */
+    /** 내미는 길이 기준 — 물방울 가장자리 안쪽에서 시작(호환용 기준값). */
     const val EXTEND_BASE_FRAC = 0.76f
-    /** 최대로 내미는 길이(물방울 반지름 대비) — 가장자리 밖으로 살짝(최대 1.18R) 튀어나온다. */
-    const val EXTEND_MAX_FRAC = 0.30f
+    /** v1.5.6: 최대로 내미는 길이(물방울 반지름 대비) — 0.30 → 0.70 (약 2.0배). */
+    const val EXTEND_MAX_FRAC = 0.70f
+    /** v1.5.6: 다리 밑동(물방울 안쪽에서 시작하는 지점) 반지름 비율. */
+    const val ROOT_FRAC = 0.64f
+    /** v1.5.6: 내밀기 0일 때 다리 끝이 머무는 반지름 — 물방울 가장자리(1.0R) 바로 안쪽(0.88R). */
+    const val EDGE_BASE_FRAC = 0.88f
+    /** v1.5.6: 관절(무릎) 위치 — 다리 끝까지 내민 길이의 58% 지점(무릎·끝 두 마디가 밖으로 또렷이 보인다). */
+    const val KNEE_FRAC = 0.58f
     /** 0→1→0 곡선 지수 — 0.62 로 빠르게 쏙 내밀고 천천히 들어간다. */
     const val ENVELOPE_POW = 0.62f
-    /** 내미는 동안 좌우로 꼼지락거리는 주파수·진폭. */
-    const val WIGGLE_HZ = 3.2f
-    const val WIGGLE_AMP = 0.22f
+    /** v1.5.6: 내미는 동안 좌우로 꼼지락거리는 주파수·진폭 — 1.0초에 약 2.6번까딱. */
+    const val WIGGLE_HZ = 2.6f
+    const val WIGGLE_AMP = 0.34f
+    /** v1.5.6: 다리 방향 자체가 좌우로 흔들리는 각도(라디안) — ±16°. */
+    const val SWAY_RAD = 0.28f
+    /** v1.5.6: 다리가 옆으로 휘는 정도(물방울 반지름 배수) — 기본 + 꼼지락. */
+    const val BEND_BASE_FRAC = 0.12f
+    const val BEND_WIGGLE_FRAC = 0.10f
     /** 두 번째 다리 끝이 함께 나올 확률(65%). */
     const val SECOND_LEG_PROB = 0.65f
+
+    /** v1.5.6: 내민 정도 [extend](0..1)에서 다리 끝의 반지름 비율 — ext=1이면 1.58R(가장자리 밖 0.58R). */
+    fun tipRadiusFrac(extend: Float): Float =
+        EDGE_BASE_FRAC + EXTEND_MAX_FRAC * extend.coerceIn(0f, 1f)
+
+    /** v1.5.6: 내민 정도 [extend](0..1)에서 무릎 관절의 반지름 비율 — ext=1이면 1.286R(가장자리 밖 0.286R). */
+    fun kneeRadiusFrac(extend: Float): Float =
+        EDGE_BASE_FRAC + EXTEND_MAX_FRAC * extend.coerceIn(0f, 1f) * KNEE_FRAC
 }
 
 /**
  * 도킹 물방울 다리 끝 꼼지락 상태 머신 — 안드로이드 의존 없음(결정론적 LCG 로 단위 테스트).
  *
- *  - [scheduleNext] 로 6~10초 랜덤 대기를 뽑고, 대기가 차면 [beginPeek] 로 0.9초 꼼지락 시작.
- *  - [update] 가 0.9초를 넘기면 스스로 [active] = false (탭/드래그/다이얼/산책 시엔 [cancel] 로 즉시 중단).
+ *  - [scheduleNext] 로 6~10초 랜덤 대기를 뽑고, 대기가 차면 [beginPeek] 로 1.0초 꼼지락 시작.
+ *  - [update] 가 1.0초를 넘기면 스스로 [active] = false (탭/드래그/다이얼/산책 시엔 [cancel] 로 즉시 중단).
  */
 class DockFidget(seed: Long = DEFAULT_SEED) {
 

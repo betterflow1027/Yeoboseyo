@@ -40,11 +40,11 @@ class V140SourceContractTest {
     private val gradle get() = source("build.gradle.kts")
 
     @Test
-    fun `version is bumped to 1 point 5 point 5 with version code 13`() {
-        // v1.5.5: 버전 고정 단언은 여기서 갱신한다(13/1.5.5)
+    fun `version is bumped to 1 point 5 point 6 with version code 14`() {
+        // v1.5.5: 버전 고정 단언은 여기서 갱신한다(14/1.5.6)
         val g = gradle
-        assertTrue(g.contains("versionCode = 13"))
-        assertTrue(g.contains("versionName = \"1.5.5\""))
+        assertTrue(g.contains("versionCode = 14"))
+        assertTrue(g.contains("versionName = \"1.5.6\""))
     }
 
     // ── 1) 풀 🕸 웹: 선명한 0.96 알파 · 360° 12가닥 · 8겹 · 화면 끝까지 ──

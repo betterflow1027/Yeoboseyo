@@ -5,8 +5,6 @@ import com.dogyeom.yeoboseyo.core.AutoInputOps
 import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DockFidget
 import com.dogyeom.yeoboseyo.core.DockFidgetSpec
-import com.dogyeom.yeoboseyo.core.DockSilk
-import com.dogyeom.yeoboseyo.core.DockSilkSpec
 import com.dogyeom.yeoboseyo.core.FidgetPose
 import com.dogyeom.yeoboseyo.core.HybridTint
 import com.dogyeom.yeoboseyo.core.HybridTintSpec
@@ -28,7 +26,7 @@ import kotlin.math.hypot
  * 여보세요 v1.5.4 — 하이브리드 타란툴라 · 실크 가닥 · 다리 끝 꼼지락 · 접근성 자동 입력.
  *
  *  ① 3단 하이브리드 컬러 변환 — 무채색(차콜/검정/흰색) 폴백, 민트/핑크/레드/옐로우 딥 바디·원색 포인트 명도/채도
- *  ② 실크 가닥 3가닥 기하(α 0.22~0.35 · 0.8~1.0dp · 벽 바깥쪽으로) · 꼼지락 상태 머신(6~10초 · 0.9초 · 다리 1~2개)
+ *  ② (v1.5.6) 도킹 실크 3가닥은 제거 — 드래그 웹·비행 꼬리 실크·장력 브릿지는 유지 · 꼼지락 상태 머신(6~10초 · 1.0초 · 다리 1~2개)
  *  ③ SettingsCodec 16필드 하위 호환(autoPasteFocusedInput 기본 ON)
  *  ④ (v1.5.5) 접근성 서비스 비활성화 회귀 — 매니페스트·설정 UI 제거 · canAutoInsert 항상 false · 코드 보존 · 텍스트 삽입 위치 합성 로직
  *  ⑤ 3단 마스크 에셋(512×512 RGBA) · 뷰/서비스/UI 소스 계약
@@ -143,39 +141,23 @@ class V154Test {
     // ── ② 실크 가닥 · 꼼지락 상태 머신 ──────────────────────────
 
     @Test
-    fun `dock silk has three faint strands within alpha and stroke ranges reaching past the wall contact`() {
-        val strands = DockSilk.strands()
-        assertEquals(DockSilkSpec.STRAND_COUNT, strands.size)
-        assertEquals(3, strands.size)
-        for (s in strands) {
-            assertTrue("가닥 알파 ${s.alpha} ∈ 0.22..0.35", s.alpha in DockSilkSpec.ALPHA_MIN..DockSilkSpec.ALPHA_MAX)
-            assertTrue("가닥 두께 ${s.strokeDp}dp ∈ 0.8..1.0", s.strokeDp in DockSilkSpec.STROKE_MIN_DP..DockSilkSpec.STROKE_MAX_DP)
-            // 벽 바깥쪽(도킹 벽 접점 1.92R 보다 더 멀리)으로 뻗는다
-            assertTrue("벽 접점 밖으로", abs(s.eyR) > DockSilkSpec.WALL_HALF_R + 0.1f)
-            // 시작점은 물방울 위·아래(상·하 도킹은 좌·우) 어깨 쪽 — y 가 ∓1.0~1.2R
-            assertTrue("어깨 시작 y", abs(s.syR) in 1.0f..1.25f)
-            assertTrue("벽 안쪽 x", s.sxR > 0f && s.sxR < 1f)
-        }
-        // 위 2가닥 + 아래 1가닥(위·아래 모두 존재)
-        assertTrue(strands.count { it.eyR < 0f } >= 1)
-        assertTrue(strands.count { it.eyR > 0f } >= 1)
-        // 로컬 프레임 베지어 좌표 — 끝점 x = 0(벽), 8개 좌표
-        val r = 100f
-        for (i in 0 until DockSilkSpec.STRAND_COUNT) {
-            val pts = DockSilk.localPoints(i, r)
-            assertEquals(8, pts.size)
-            assertEquals(0f, pts[6], 0.0001f)
-            assertEquals(strands[i].eyR * r, pts[7], 0.0001f)
-            assertEquals(strands[i].sxR * r, pts[0], 0.0001f)
-            assertEquals(strands[i].syR * r, pts[1], 0.0001f)
-        }
-        // 순수 기하 — 안드로이드 의존 없음
-        val silkSrc = codeOnly(source("src/main/java/com/dogyeom/yeoboseyo/core/DockSilk.kt"))
-        assertFalse(silkSrc.contains("android."))
+    fun `dock silk strands are removed in v1_5_6 while drag web and flight silk remain`() {
+        // v1.5.6: 도킹 상태 실크 3가닥 완전 제거 — 코어 파일·뷰 호출·상수 모두 없음
+        assertFalse("DockSilk.kt 삭제", locate("src/main/java/com/dogyeom/yeoboseyo/core/DockSilk.kt") != null)
+        val v = codeOnly(view)
+        assertFalse("뷰에 DockSilk 참조 없음", v.contains("DockSilk"))
+        assertFalse("뷰에 drawDockSilk 없음", v.contains("drawDockSilk"))
+        assertFalse("뷰에 dockSilkPath/Paint 없음", v.contains("dockSilk"))
+        // 드래그 풀 🕸 거미줄 · 비행 중 꼬리 실크 1가닥 · 오목 장력 브릿지는 그대로
+        val web = codeOnly(source("src/main/java/com/dogyeom/yeoboseyo/core/SpiderWeb.kt"))
+        assertTrue("드래그 웹 실크 판정 유지", web.contains("fun silkVisible(dragging: Boolean, inFlight: Boolean, landed: Boolean)"))
+        assertTrue("비행 중 꼬리 실크 유지", v.contains("private fun drawSilk(") && v.contains("drawSilk(canvas, morph, alpha)"))
+        assertTrue("장력 브릿지 유지", v.contains("private fun buildTensionBridgePath("))
+        assertTrue("웹 그리기 유지", v.contains("private fun drawWeb("))
     }
 
     @Test
-    fun `dock fidget waits 6 to 10 seconds then peeks for 09 seconds with one or two leg tips`() {
+    fun `dock fidget waits 6 to 10 seconds then peeks for one second with one or two leg tips`() {
         // 대기 간격은 6~10초 범위
         val f = DockFidget(seed = 42L)
         var minWait = Float.MAX_VALUE
@@ -207,7 +189,7 @@ class V154Test {
     }
 
     @Test
-    fun `dock fidget envelope rises and retracts over 09 seconds and cancels immediately`() {
+    fun `dock fidget envelope rises and retracts over its duration and cancels immediately`() {
         assertEquals(0f, DockFidget.Companion.envelope(0f), 0.0001f)
         assertEquals(1f, DockFidget.Companion.envelope(0.5f), 0.0001f)
         assertEquals(0f, DockFidget.Companion.envelope(1f), 0.001f)
@@ -224,7 +206,7 @@ class V154Test {
         assertTrue(pose.progress in 0.49f..0.51f)
         assertTrue("가운데에서 충분히 내민다", pose.extend > 0.5f)
         pose = d.update(DockFidgetSpec.DURATION_SEC * 0.55f)
-        assertEquals("0.9초가 지나면 스스로 끝난다", FidgetPose.INACTIVE, pose)
+        assertEquals("DURATION_SEC 가 지나면 스스로 끝난다", FidgetPose.INACTIVE, pose)
         assertFalse(d.active)
         assertEquals(FidgetPose.INACTIVE, d.currentPose())
 
@@ -432,7 +414,7 @@ class V154Test {
     }
 
     @Test
-    fun `view composites hybrid layers draws dock silk and fidget legs behind the droplet`() {
+    fun `view composites hybrid layers draws fidget legs behind the droplet`() {
         val v = codeOnly(view)
         // 3단 합성 — 바디·포인트 틴트, 오버레이는 무틴트
         assertTrue(v.contains("R.drawable.ic_tarantula_base_mask"))
@@ -447,18 +429,16 @@ class V154Test {
         assertTrue(v.contains("SpiderGait.buildLegMesh("))
         assertTrue(v.contains("canvas.drawBitmapMesh("))
         assertTrue(v.contains("spiderRotationDeg + gaitTiltDeg"))
-        // 실크 가닥 + 꼼지락 다리 끝 — 본체보다 먼저(뒤)에 그린다
+        // v1.5.6: 도킹 실크는 제거, 꼼지락 다리 끝만 본체보다 먼저(뒤)에 그린다
         val body = v.substring(v.indexOf("private fun drawBody("), v.indexOf("private fun drawDockedDrop("))
-        assertTrue(body.contains("drawDockSilk(canvas, r, w, h, dropAlpha)"))
+        assertFalse("도킹 실크 호출 없음", body.contains("drawDockSilk"))
         assertTrue(body.contains("drawDockFidget(canvas, r, w, h, dropAlpha)"))
-        assertTrue(body.indexOf("drawDockSilk(") < body.indexOf("drawDockedDrop(canvas"))
         assertTrue(body.indexOf("drawDockFidget(") < body.indexOf("drawDockedDrop(canvas"))
-        assertTrue(v.contains("DockSilk.localPoints(i, r)"))
         assertTrue(v.contains("fun setDockFidget(pose: FidgetPose)"))
-        // 4방향 도킹 모두 실크·꼼지락 좌표 변환
-        val silk = v.substring(v.indexOf("private fun drawDockSilk("), v.indexOf("private fun drawDockFidget("))
+        // 4방향 도킹 모두 꼼지락 좌표 변환
+        val fidget = v.substring(v.indexOf("private fun drawDockFidget("), v.indexOf("private fun drawTailRecoil("))
         for (edge in listOf("DockEdge.LEFT", "DockEdge.RIGHT", "DockEdge.TOP", "DockEdge.BOTTOM")) {
-            assertTrue("실크 $edge 변환", silk.contains(edge))
+            assertTrue("꼼지락 $edge 변환", fidget.contains(edge))
         }
         // 서비스: 꼼지락은 저빈도 타이머(대기 중 프레임 루프 없음) + 탭/드래그/다이얼/산책 시 즉시 중단
         val s = codeOnly(service)
@@ -471,9 +451,9 @@ class V154Test {
     }
 
     @Test
-    fun `version is 1 point 5 point 5 with version code 13`() {
+    fun `version is 1 point 5 point 6 with version code 14`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 13"))
-        assertTrue(g.contains("versionName = \"1.5.5\""))
+        assertTrue(g.contains("versionCode = 14"))
+        assertTrue(g.contains("versionName = \"1.5.6\""))
     }
 }

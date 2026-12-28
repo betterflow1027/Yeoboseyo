@@ -21,7 +21,7 @@ import java.io.File
  *  ② AutoInputOps.ACCESSIBILITY_ENABLED=false 로 자동 입력 분기 차단 · STT 완료 후 기존 다이얼/공유 fallback
  *  ③ 설정 UI 에 접근성 토글·상태 배지·권한 버튼·안내 8번 없음
  *  ④ 향후 재활성화를 위한 코드(YeoboseyoAccessibilityService.kt · AutoInput.kt)는 보존
- *  ⑤ v1.5.4 기능(하이브리드 타란툴라·실크·꼼지락)과 SettingsCodec 16필드 호환 유지 · 버전 13/1.5.5
+ *  ⑤ v1.5.4 기능(하이브리드 타란툴라·꼼지락)과 SettingsCodec 16필드 호환 유지 · 버전 14/1.5.6
  */
 class V155AccessibilityDisabledTest {
 
@@ -158,15 +158,15 @@ class V155AccessibilityDisabledTest {
         assertTrue(locate("src/main/res/drawable-nodpi/ic_tarantula_base_mask.png") != null)
         assertTrue(locate("src/main/res/drawable-nodpi/ic_tarantula_accent_mask.png") != null)
         assertTrue(locate("src/main/res/drawable-nodpi/ic_tarantula_overlay.png") != null)
-        // 실크 3가닥 · 다리 끝 꼼지락
-        assertTrue(v.contains("drawDockSilk(canvas, r, w, h, dropAlpha)"))
+        // v1.5.6: 도킹 실크 3가닥은 제거 · 다리 끝 꼼지락은 유지
+        assertFalse("도킹 실크 제거", v.contains("drawDockSilk") || v.contains("DockSilk"))
         assertTrue(v.contains("drawDockFidget(canvas, r, w, h, dropAlpha)"))
         assertTrue(s.contains("private val dockFidget = DockFidget()"))
         assertTrue(s.contains("dockFidget.scheduleNext()"))
         assertTrue(s.contains("dockFidget.beginPeek()"))
         // 코어 로직 파일 유지
         assertTrue(locate("src/main/java/com/dogyeom/yeoboseyo/core/HybridTint.kt") != null)
-        assertTrue(locate("src/main/java/com/dogyeom/yeoboseyo/core/DockSilk.kt") != null)
+        assertFalse("DockSilk.kt 삭제", locate("src/main/java/com/dogyeom/yeoboseyo/core/DockSilk.kt") != null)
         assertTrue(locate("src/main/java/com/dogyeom/yeoboseyo/core/DockFidget.kt") != null)
     }
 
@@ -189,9 +189,9 @@ class V155AccessibilityDisabledTest {
     }
 
     @Test
-    fun `version is 1 point 5 point 5 with version code 13`() {
+    fun `version is 1 point 5 point 6 with version code 14`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 13"))
-        assertTrue(g.contains("versionName = \"1.5.5\""))
+        assertTrue(g.contains("versionCode = 14"))
+        assertTrue(g.contains("versionName = \"1.5.6\""))
     }
 }

@@ -19,8 +19,6 @@ import com.dogyeom.yeoboseyo.core.ColorMath
 import com.dogyeom.yeoboseyo.core.DockBlob
 import com.dogyeom.yeoboseyo.core.DockEdge
 import com.dogyeom.yeoboseyo.core.DockFidgetSpec
-import com.dogyeom.yeoboseyo.core.DockSilk
-import com.dogyeom.yeoboseyo.core.DockSilkSpec
 import com.dogyeom.yeoboseyo.core.DockWall
 import com.dogyeom.yeoboseyo.core.FidgetPose
 import com.dogyeom.yeoboseyo.core.Footprint
@@ -133,14 +131,8 @@ class BubbleMetaballView(context: Context) : View(context) {
     private val silkPath = Path()
     /** v1.5.3: 벽 쪽 잔여 꼭지(테일) 탄성 복원 경로. */
     private val tailPath = Path()
-    /** v1.5.4: 도킹 물방울에 걸린 실크 가닥 경로 + 다리 끝 꼼지락 경로. */
-    private val dockSilkPath = Path()
+    /** v1.5.4 → v1.5.6: 다리 끝 꼼지락 경로(도킹 실크 3가닥은 v1.5.6 에서 제거). */
     private val fidgetPath = Path()
-    private val dockSilkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
     private val fidgetOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -585,10 +577,9 @@ class BubbleMetaballView(context: Context) : View(context) {
                 drawPulseScreen(canvas, r, dropAlpha, centerX + dx, centerY + dy)
                 canvas.restore()
             } else {
-                // v1.5.4: 도킹 상태(d=0) — 물방울 뒤에 은은한 실크 가닥 + 꼼지락 다리 끝을 먼저 깔고 본체를 그린다
-                //          (본체가 안쪽을 덮어 가장자리 밖으로 살짝 내민 부분만 보인다)
+                // v1.5.6: 도킹 상태(d=0) — 실크 3가닥은 제거하고, 꼼지락 다리 끝만 본체 뒤에 먼저 깐다
+                //          (본체가 안쪽을 덮어 가장자리 밖으로 크게 내민 다리·관절만 보인다)
                 if (dropAlpha > 0.02f && blob.stretch <= MetaballGeometry.TENSION_MIN_STRETCH) {
-                    drawDockSilk(canvas, r, w, h, dropAlpha)
                     drawDockFidget(canvas, r, w, h, dropAlpha)
                 }
                 drawDockedDrop(canvas, r, w, h, dropAlpha, blob, dropScale)
@@ -809,62 +800,11 @@ class BubbleMetaballView(context: Context) : View(context) {
     }
 
     /**
-     * v1.5.4: 도킹 물방울 위·아래(상·하는 좌·우)로 뻗는 은은한 실크 2~3가닥.
-     *  - 로컬 도킹 프레임(벽 x=0 · +x 안쪽 · y 벽 방향)의 베이지어를 `drawTailRecoil` 과 같은 4방향 변환으로 그린다.
-     *  - 본체 뒤(먼저)에 그려 실루엣 어깨에서 벽 바깥쪽으로 자연스럽게 이어지는 가닥만 보인다.
-     */
-    private fun drawDockSilk(canvas: Canvas, r: Float, w: Float, h: Float, alpha: Float) {
-        if (alpha <= 0.01f) return
-        // 실크 가닥 색 = 쨍한 테마 포인트(밝은 벽지·어두운 화면 모두에서 은은하게 보인다)
-        val ink = HybridTint.colorsForArgb(accentColor).accentArgb
-        val strands = DockSilk.strands()
-        for (i in 0 until DockSilkSpec.STRAND_COUNT) {
-            val s = strands.getOrNull(i) ?: continue
-            val pts = DockSilk.localPoints(i, r)
-            dockSilkPath.reset()
-            dockSilkPath.moveTo(pts[0], pts[1])
-            dockSilkPath.cubicTo(pts[2], pts[3], pts[4], pts[5], pts[6], pts[7])
-            dockSilkPaint.strokeWidth = dp(s.strokeDp)
-            val a = (s.alpha * alpha * 255f).roundToInt().coerceIn(0, 255)
-            dockSilkPaint.color = withAlpha(ink, a)
-            when (edge) {
-                DockEdge.LEFT -> {
-                    canvas.save()
-                    canvas.translate(0f, centerY)
-                    canvas.drawPath(dockSilkPath, dockSilkPaint)
-                    canvas.restore()
-                }
-                DockEdge.RIGHT -> {
-                    canvas.save()
-                    canvas.translate(w, centerY)
-                    canvas.scale(-1f, 1f)
-                    canvas.drawPath(dockSilkPath, dockSilkPaint)
-                    canvas.restore()
-                }
-                DockEdge.TOP -> {
-                    // rotate(+90°): 로컬 +x(깊이) → 화면 +y(아래), 로컬 +y → 화면 −x
-                    canvas.save()
-                    canvas.translate(centerX, 0f)
-                    canvas.rotate(90f)
-                    canvas.drawPath(dockSilkPath, dockSilkPaint)
-                    canvas.restore()
-                }
-                DockEdge.BOTTOM -> {
-                    // rotate(−90°): 로컬 +x(깊이) → 화면 −y(위), 로컬 +y → 화면 +x
-                    canvas.save()
-                    canvas.translate(centerX, h)
-                    canvas.rotate(-90f)
-                    canvas.drawPath(dockSilkPath, dockSilkPaint)
-                    canvas.restore()
-                }
-            }
-        }
-    }
-
-    /**
-     * v1.5.4: 가끔 안에 숨어 있다 다리 끝 1~2개가 물방울 가장자리 밖으로 살짝 꼼지락 내밀었다 들어간다.
-     *  - 화면과 마주 보는 원호(벽 반대쪽 ±26~75°)에서 내민다 — 본체 뒤에 그려 밖으로 나온 끝만 보인다.
-     *  - 몸통 딥 테마색 + 어두운 받침 + 관절 포인트(쨍한 테마색) + 작은 순백 반짝이.
+     * v1.5.4 → v1.5.6: 가끔 안에 숨어 있다 다리 끝 1~2개가 물방울 가장자리 밖으로 **크게** 꼼지락 내밀었다 들어간다.
+     *  - 화면과 마주 보는 원호(벽 반대쪽 ±24~72°)에서 안쪽 방향으로 내민다 — 4방향 도킹 모두 화면 안쪽이라 잘리지 않는다.
+     *  - v1.5.6 확대: 끝이 최대 1.58R(가장자리 밖 0.58R · 기존 1.18R 의 약 2배 길이), 무릎 관절 1.286R,
+     *    방향이 ±16° 좌우로 흔들리고(1.0초에 약 2.6번까딱) 굵은 몸통 + 어두운 받침 + 흰 줄무늬 + 테마색 관절 2개.
+     *  - 본체 뒤에 그려 밖으로 나온 다리·관절만 보인다.
      */
     private fun drawDockFidget(canvas: Canvas, r: Float, w: Float, h: Float, alpha: Float) {
         val pose = dockFidgetPose
@@ -884,50 +824,67 @@ class BubbleMetaballView(context: Context) : View(context) {
         // 접선 — 왼·오 도킹은 화면 아래(+y), 상·하 도킹은 화면 오른쪽(+x)이 leg 0..3 쪽
         val tanX = -wallY
         val tanY = wallX
-        val outlineA = (alpha * 0.88f * 255f).roundToInt().coerceIn(0, 255)
+        val outlineA = (alpha * 0.92f * 255f).roundToInt().coerceIn(0, 255)
         val bodyA = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        val stripeA = (alpha * 0.86f * 255f).roundToInt().coerceIn(0, 255)
+        val whiteA = (alpha * 0.95f * 255f).roundToInt().coerceIn(0, 255)
         for (k in 0..1) {
             val leg = if (k == 0) pose.legA else pose.legB
             if (leg < 0 || leg >= DockFidgetSpec.LEG_COUNT) continue
             val side = if (leg < 4) -1f else 1f
             val idx = leg % 4
-            val thetaDeg = FIDGET_LEG_ANGLES[idx]
-            val th = Math.toRadians(thetaDeg.toDouble()).toFloat()
-            val dx = inX * cos(th) + tanX * side * sin(th)
-            val dy = inY * cos(th) + tanY * side * sin(th)
+            // v1.5.6: 좌우 꼼지락 — 다리 방향이 ±16° 흔들린다 (1.0초에 약 2.6번 까딱)
+            val phase = 6.2831853f * DockFidgetSpec.WIGGLE_HZ * pose.progress + leg * 0.9f
+            val wob = sin(phase)
+            val sway = wob * DockFidgetSpec.SWAY_RAD
+            val cosSway = cos(sway)
+            val sinSway = sin(sway)
+            val th = Math.toRadians(FIDGET_LEG_ANGLES[idx].toDouble()).toFloat()
+            val bx = inX * cos(th) + tanX * side * sin(th)
+            val by = inY * cos(th) + tanY * side * sin(th)
+            // 방향 벡터를 꼼지락 각도만큼 회전 — 안쪽 성분은 유지되고 좌우로 흔들린다
+            val dx = bx * cosSway - by * sinSway
+            val dy = bx * sinSway + by * cosSway
             // 길이 방향에 수직인 벡터(꼼지락 휨)
             val px = -dy
             val py = dx
-            val ext = pose.extend * (if (k == 0) 1f else 0.82f)
-            val wob = sin(6.2831853f * DockFidgetSpec.WIGGLE_HZ * pose.progress + leg * 0.9f)
-            val rootR = r * (DockFidgetSpec.EXTEND_BASE_FRAC - 0.06f)
-            val tipR = r * (DockFidgetSpec.EXTEND_BASE_FRAC + 0.12f + DockFidgetSpec.EXTEND_MAX_FRAC * ext)
-            val bend = side * r * (0.06f + 0.06f * wob)
+            val ext = (pose.extend * (if (k == 0) 1f else 0.82f)).coerceIn(0f, 1f)
+            val rootR = r * DockFidgetSpec.ROOT_FRAC
+            val kneeR = r * DockFidgetSpec.kneeRadiusFrac(ext)
+            val tipR = r * DockFidgetSpec.tipRadiusFrac(ext)
+            val bend = side * r * (DockFidgetSpec.BEND_BASE_FRAC + DockFidgetSpec.BEND_WIGGLE_FRAC * wob)
             val rx = centerX + dx * rootR
             val ry = centerY + dy * rootR
-            val tx = centerX + dx * tipR + px * bend
-            val ty = centerY + dy * tipR + py * bend
-            val mx = centerX + dx * ((rootR + tipR) * 0.52f) + px * bend * 0.35f
-            val my = centerY + dy * ((rootR + tipR) * 0.52f) + py * bend * 0.35f
+            val kx = centerX + dx * kneeR + px * bend
+            val ky = centerY + dy * kneeR + py * bend
+            val tx = centerX + dx * tipR + px * bend * 0.55f
+            val ty = centerY + dy * tipR + py * bend * 0.55f
+            // 무릎 → 끝 구간의 살짝 굽은 제어점
+            val m1x = centerX + dx * ((rootR + kneeR) * 0.5f) + px * bend * 0.4f
+            val m1y = centerY + dy * ((rootR + kneeR) * 0.5f) + py * bend * 0.4f
+            val m2x = centerX + dx * ((kneeR + tipR) * 0.5f) - px * bend * 0.15f
+            val m2y = centerY + dy * ((kneeR + tipR) * 0.5f) - py * bend * 0.15f
             fidgetPath.reset()
             fidgetPath.moveTo(rx, ry)
-            fidgetPath.quadTo(mx, my, tx, ty)
-            // 어두운 받침 → 딥 테마 바디 → 관절(쨍한 포인트) → 작은 순백 반짝이
-            fidgetOutlinePaint.strokeWidth = dp(3.8f)
+            fidgetPath.quadTo(m1x, m1y, kx, ky)
+            fidgetPath.quadTo(m2x, m2y, tx, ty)
+            // 어두운 받침 → 딥 테마 바디 → 흰 줄무늬 → 테마색 관절 2개(무릎·끝) + 순백 포인트
+            fidgetOutlinePaint.strokeWidth = dp(FIDGET_OUTLINE_DP)
             fidgetOutlinePaint.color = withAlpha(FIDGET_OUTLINE, outlineA)
             canvas.drawPath(fidgetPath, fidgetOutlinePaint)
-            fidgetLegPaint.strokeWidth = dp(2.4f)
+            fidgetLegPaint.strokeWidth = dp(FIDGET_LEG_DP)
             fidgetLegPaint.color = withAlpha(colors.bodyArgb, bodyA)
             canvas.drawPath(fidgetPath, fidgetLegPaint)
-            // 관절 포인트 — 가장자리 밖으로 나온 부분(내민 만큼)에 보인다
-            val jointR = r * (DockFidgetSpec.EXTEND_BASE_FRAC + 0.12f + DockFidgetSpec.EXTEND_MAX_FRAC * ext * 0.86f)
-            val jx = centerX + dx * jointR + px * bend * 0.8f
-            val jy = centerY + dy * jointR + py * bend * 0.8f
+            fidgetLegPaint.strokeWidth = dp(FIDGET_STRIPE_DP)
+            fidgetLegPaint.color = withAlpha(0xFFFFFFFF.toInt(), stripeA)
+            canvas.drawPath(fidgetPath, fidgetLegPaint)
+            // 관절 2개 — 무릎(관절 포인트)과 다리 끝
             fidgetJointPaint.color = withAlpha(colors.accentArgb, bodyA)
-            canvas.drawCircle(jx, jy, dp(1.7f), fidgetJointPaint)
-            // 끝 반짝이 — 순백
-            fidgetJointPaint.color = withAlpha(0xFFFFFFFF.toInt(), (alpha * 0.9f * 255f).roundToInt().coerceIn(0, 255))
-            canvas.drawCircle(tx, ty, dp(1.0f), fidgetJointPaint)
+            canvas.drawCircle(kx, ky, dp(FIDGET_KNEE_R_DP), fidgetJointPaint)
+            canvas.drawCircle(tx, ty, dp(FIDGET_TIP_R_DP), fidgetJointPaint)
+            fidgetJointPaint.color = withAlpha(0xFFFFFFFF.toInt(), whiteA)
+            canvas.drawCircle(kx, ky, dp(FIDGET_KNEE_R_DP * 0.42f), fidgetJointPaint)
+            canvas.drawCircle(tx, ty, dp(FIDGET_TIP_R_DP * 0.42f), fidgetJointPaint)
         }
     }
 
@@ -1381,9 +1338,17 @@ class BubbleMetaballView(context: Context) : View(context) {
         const val FLY_FLAP_HZ = 9f
         /** 반딧불 후광 맥동 주파수(Hz). */
         const val FIREFLY_PULSE_HZ = 2.1f
-        /** v1.5.4: 꼼지락 다리 끝이 나오는 각도(벽 반대쪽 원호 기준 ±26~75°) — leg 0..3 / 4..7. */
-        val FIDGET_LEG_ANGLES = floatArrayOf(26f, 44f, 62f, 76f)
+        /** v1.5.4: 꼼지락 다리 끝이 나오는 각도(벽 반대쪽 원호 기준 ±24~72°) — leg 0..3 / 4..7.
+         *  v1.5.6: 최대 76°→72° — ±16° 흔들려도(최대 88°) 항상 화면 안쪽을 향한다. */
+        val FIDGET_LEG_ANGLES = floatArrayOf(24f, 42f, 60f, 72f)
         /** v1.5.4: 꼼지락 다리 받침 외곽선 색(짙은 먹청록). */
         const val FIDGET_OUTLINE = 0xFF0A1A1F.toInt()
+        /** v1.5.6: 꼼지락 다리 굵기(dp) — 받침 3.8→5.2 · 바디 2.4→3.6 · 흰 줄무늬 1.3. */
+        const val FIDGET_OUTLINE_DP = 5.2f
+        const val FIDGET_LEG_DP = 3.6f
+        const val FIDGET_STRIPE_DP = 1.3f
+        /** v1.5.6: 관절 포인트 반지름(dp) — 무릎 1.7→3.0 · 끝 1.0→2.4. */
+        const val FIDGET_KNEE_R_DP = 3.0f
+        const val FIDGET_TIP_R_DP = 2.4f
     }
 }
