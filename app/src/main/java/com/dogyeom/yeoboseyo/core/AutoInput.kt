@@ -8,6 +8,14 @@ data class TextInsertPlan(val text: String, val cursor: Int)
  * 안드로이드 의존 없음(JVM 단위 테스트 대상).
  */
 object AutoInputOps {
+    /**
+     * v1.5.5: Google Play 프로텍트 차단(`기기 보호를 위해 앱 차단됨`) 대응으로 접근성 서비스를 비활성화했다.
+     * 매니페스트에서 YeoboseyoAccessibilityService 선언과 BIND_ACCESSIBILITY_SERVICE 권한을 제거했고,
+     * 이 값이 false 인 동안 자동 입력 분기는 절대 실행되지 않는다(항상 기존 다이얼/공유 fallback).
+     * 다시 켜려면 이 값을 true 로 바꾸고 AndroidManifest.xml 에 서비스 선언 + res/xml 설정을 되돌린다.
+     */
+    const val ACCESSIBILITY_ENABLED = false
+
     /** 자동 입력 성공 시 조용한 확인 캡슐 문구. */
     const val CONFIRM_TEXT = "입력창에 넣었어요 ✓"
     /** 설정 화면 상태 배지. */
@@ -37,7 +45,7 @@ object AutoInputOps {
         return TextInsertPlan(out, (s + insert.length).coerceIn(0, out.length))
     }
 
-    /** 자동 입력으로 보낼지 — 설정 ON + 접근성 서비스 활성 + 편집 가능한 포커스 입력창이 모두 참일 때. */
+    /** 자동 입력으로 보낼지 — v1.5.5 비활성화 플래그 + 설정 ON + 접근성 서비스 활성 + 편집 가능한 포커스 입력창이 모두 참일 때. */
     fun canAutoInsert(enabled: Boolean, serviceActive: Boolean, focusedEditable: Boolean): Boolean =
-        enabled && serviceActive && focusedEditable
+        ACCESSIBILITY_ENABLED && enabled && serviceActive && focusedEditable
 }

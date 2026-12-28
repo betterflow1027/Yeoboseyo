@@ -1,15 +1,39 @@
-# 여보세요 (Yeoboseyo) v1.5.4
+# 여보세요 (Yeoboseyo) v1.5.5
 
 **어느 화면에서나 포인트 컬러 마이크 버블을 누르고 말하면**, 받아쓴 글이 버블 주변의 **초컴팩트 한 손 부채꼴 다이얼**에 펼쳐져
 맨 위의 **`클립보드`** 로 복사하거나 **최근 공유한 앱**으로 한 번에 보낼 수 있는 초경량 안드로이드 앱입니다.
 
 - 패키지: `com.dogyeom.yeoboseyo`
-- 버전: `1.5.4` (`versionCode 12`)
+- 버전: `1.5.5` (`versionCode 13`)
 - 최소/대상: Android 8.0(API 26) ~ Android 15(API 35)
 - 만든 방식: Kotlin + Jetpack Compose(메인 화면) + 네이티브 Android Views(플로팅 오버레이·다이얼), 외부 라이브러리·서버 없음
 - 프라이버시: **음성 파일(오디오)은 저장하지 않습니다.** 변환된 글자만 기기 안(SharedPreferences)에 남습니다.
   외부 계정·서버 연동 없음, 클립보드와 앱 안 공유만 사용합니다.
 - 기본 테마: **42번 차콜 그레이 `#1F2937`** (이전 녹색 테마·녹색 아이콘 전면 교체)
+
+## v1.5.5 변경 사항
+
+> v1.5.4 APK 설치 중 **Google Play 프로텍트 차단(`기기 보호를 위해 앱 차단됨`)** 을 겪고 도겸 님이 `"일단 접근성 기능만 비활성화해줘"` 로 확정했습니다.
+> 원인은 v1.5.4 에 새로 추가된 `AccessibilityService`(`YeoboseyoAccessibilityService`, `BIND_ACCESSIBILITY_SERVICE`) 선언입니다.
+
+### 1. 접근성 서비스 완전 비활성화 (매니페스트·권한·리소스·설정 UI 제거)
+- `AndroidManifest.xml` 에서 `YeoboseyoAccessibilityService` `<service>` 선언 전체를 제거
+  (`android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"` · `android.accessibilityservice.AccessibilityService` intent-filter · `android:name="android.accessibilityservice"` meta-data 전부 삭제).
+- `res/xml/accessibility_service_config.xml` 삭제 · `strings.xml` 의 `accessibility_service_label/summary/description` 삭제.
+- 설정 화면(`YeoboseyoUi.kt`)에서 `선택된 입력창에 바로 넣기` 카드(ON/OFF 스위치 · `허용됨/권한 필요` 배지 · `접근성 허용하러 가기` 버튼)와 사용법 8번 안내 문구를 제거.
+- `AutoInputOps.ACCESSIBILITY_ENABLED = false` 신규 상수 — `canAutoInsert()` 가 항상 `false`, `FloatingBubbleService.completeWith()` 의 자동 입력 분기가 절대 실행되지 않는다.
+- STT 완료 후 기존 흐름 그대로: 클립보드 칩 + 부채꼴 다이얼(기본) · 하단 캡슐 · 기본 공유 시트. 히스토리 기록·햅틱·다이얼 열기 동일.
+- **향후 재활성화용 코드 보존**: `overlay/YeoboseyoAccessibilityService.kt` · `core/AutoInput.kt` · `FloatingBubbleService` 의 자동 입력 분기는 그대로 남겨 두고 매니페스트·UI 에서만 제외. R8 이 릴리스 APK 에서 미사용 서비스 클래스를 제거함.
+- `SettingsCodec` **16필드 유지** — 16번째 `autoPasteFocusedInput` 슬롯은 저장 호환을 위해 그대로 둔다. v1.5.4 가 저장한 16필드 값과 v1.5.3 이하 15필드 값 모두 그대로 복원.
+- v1.5.4 의 다른 기능(하이브리드 타란툴라 · 실크 3가닥 도킹 · 다리 끝 꼼지락 · 기존 v1.5.3 장력 브릿지/탄성/8다리 보행/4방향 도킹/던지기 스냅)은 모두 그대로 유지.
+
+### 2. 검증
+- 단위 테스트 **315건 전부 통과** (v1.5.4 307건 중 버전·접근성 매니페스트/설정 단언만 v1.5.5 기준으로 갱신 + 신규 `V155AccessibilityDisabledTest` 8건: 매니페스트·리소스 제거 · 비활성화 플래그/canAutoInsert 항상 false · STT 완료 fallback · 설정 UI 제거 · 서비스 코드 보존 · v1.5.4 기능 유지 · SettingsCodec 16필드 호환 · 버전).
+- `lintRelease` **오류 0건** (경고 16건 — 기존 범주, 미사용 스킨 drawable 3건은 shrinkResources 로 제외).
+- **APK 매니페스트 직접 덤프 검증**(`aapt2 dump xmltree/badging`): `BIND_ACCESSIBILITY_SERVICE` · `YeoboseyoAccessibilityService` · `accessibilityservice` intent/meta-data · `@xml/accessibility_service_config` 전부 0건. `classes.dex` 문자열에도 `YeoboseyoAccessibilityService` · `BIND_ACCESSIBILITY_SERVICE` · `accessibility_service_config` 가 없음(서비스 클래스는 R8 로 제거).
+- 버전 `1.5.5` (`versionCode 13`) · 릴리스 서명 키 동일(SHA-256 `9995996956ee79d562f73c78787fa613a67238c1424cdb48aed283d9b7ae3fc2`).
+- APK: `Yeoboseyo-v1.5.5.apk` — **1,422,743 bytes**, SHA-256 `59a5cf73cef5e3b0412454a9ad3d19c761c7d6822f2deb59e69ccbacb8b261b9`.
+- 한계: 에뮬레이터·실기기 미보유로 **Google Play 프로텍트 차단 해제 여부는 실기기 설치로 미검증**.
 
 ## v1.5.4 변경 사항
 
@@ -483,7 +507,7 @@ app/src/main/java/com/dogyeom/yeoboseyo/
 │  ├─ HybridTint.kt       v1.5.4 하이브리드 타란툴라 색 계산(순수) — HybridColors · HybridTintSpec(CHROMA_MIN 0.12 · BODY S 0.45~0.60 / V 0.18~0.26 · ACCENT S≥0.72 / V≥0.88 · 폴백 #1F2937+#FF7A4A) · HybridTint(colorsForHex/Argb/Rgb · isAchromatic)
 │  ├─ DockSilk.kt         v1.5.4 도킹 물방울 실크 3가닥 기하(순수) — DockSilkStrand · DockSilkSpec(α 0.22~0.35 · 0.8~1.0dp) · DockSilk.localPoints
 │  ├─ DockFidget.kt       v1.5.4 다리 끝 꼼지락 상태 머신(순수) — FidgetPose · DockFidgetSpec(6~10초 · 0.9초 · 다리 8개 · 1~2개) · DockFidget(scheduleNext·beginPeek·update·cancel)
-│  ├─ AutoInput.kt        v1.5.4 자동 입력 순수 로직 — TextInsertPlan · AutoInputOps(composeInsert · canAutoInsert · 문구 계약) 
+│  ├─ AutoInput.kt        v1.5.4 자동 입력 순수 로직 — TextInsertPlan · AutoInputOps(composeInsert · canAutoInsert · 문구 계약 · v1.5.5 ACCESSIBILITY_ENABLED=false) 
 │  ├─ SpiderGait.kt       v1.5.0 아장아장 걷기(순수) — SpiderGaitSpec(22dp 보행 · 스쿼시 ±6.5%/∓5.5% · 틸트 10° · 바운스 1.6dp · 호흡 1.5Hz · 발자국 0.35초/3개) · SpiderGait(advancePhase·energy·scaleX/Y·tiltDeg·bobDp·breathScale·footprintAlpha·pose) · FootprintTrail
 │  ├─ SpiderRoamController.kt v1.5.0 혼자 산책 모드(순수) — RoamPrey · RoamPhase(WALKING/EATING/RESTING) · RoamBoard · SpiderRoamSpec(먹잇감 3~4 · 45~65dp/s · 휴식 1.2~2.5초 · 웹 α 0.50 · 안전 36/100/96dp) · SpiderRoamController(start·update·pause·resume·stop·spawn)
 │  ├─ DockEdgeGeometry.kt v1.5.0 4방향 도킹 + 던지기 궤적(순수) — DockEdge(LEFT/RIGHT/TOP/BOTTOM) · DockBounds · DockLanding · RayHit · DockEdgeGeometry(bounds·nearestEdge·rayHit·predictLanding·flightDuration·easeOutCubic·flightProgress·flightX/Y·wallContact) — FLING_THRESHOLD_DP_S 420
@@ -494,7 +518,7 @@ app/src/main/java/com/dogyeom/yeoboseyo/
 │  ├─ HoldToSettings.kt   HoldSettingsSpec(400/1000/5000ms) · HoldToSettingsGesture(5초 꾹 누르기 상태머신)
 │  └─ ColorPickerOps.kt   컬러 피커 입력 처리(#HEX·R/G/B 초안·rgbCommit·confirm·dismissed)
 ├─ data/                  AppPrefs(SharedPreferences — spiderHighScore · v1.5.0 dockEdge 키 추가) · AppRepository(Compose 상태 + 즉시 저장 — spiderHighScore·recordSpiderScore·dockEdge·recordDockEdge)
-├─ overlay/               YeoboseyoAccessibilityService(v1.5.4 접근성 자동 입력 — ACTION_SET_TEXT/ACTION_PASTE · findFocus FOCUS_INPUT · 앱별 설정 상태) · FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·v1.5.0 4방향 도킹·직선 ease-out 비행·혼자 산책 모드·알림 토글·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 4방향 도킹 회전 프레임 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지 + 스킨 2종·걷기·발자국) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소 + 산책 미니 버튼) · WaveformView · AppInfoLoader
+├─ overlay/               YeoboseyoAccessibilityService(v1.5.4 접근성 자동 입력 코드 — v1.5.5 비활성화·매니페스트 미등록, 코드만 보존) · FloatingBubbleService(버블·메타볼 물리·거미 웹 변신/오프셋/먹잇감/비행 실크·v1.5.0 4방향 도킹·직선 ease-out 비행·혼자 산책 모드·알림 토글·캡슐·다이얼·뒤로가기 닫기·STT·길게/5초 누르기·다이얼 중심 탭/STT 중 탭 → 설정·다이얼) · BubbleMetaballView(메타볼 캔버스 — 단일 Path 매트 + 4방향 도킹 회전 프레임 + 풀 거미 웹·실크·먹잇감·팝업·점수 배지 + 스킨 2종·걷기·발자국) · VoicePulseIcon(보이스 펄스 라인 글리프) · RadialDialView(다이얼 캔버스 뷰 — 아이콘 전용 + 선택 배지 + 뒤로가기 취소 + 산책 미니 버튼) · WaveformView · AppInfoLoader
 │                         ShareHelper · ChooserResultReceiver · NotificationHelper(v1.5.0 산책 켜기/끄기 액션)
 ├─ ui/                    Theme.kt(포인트 색 역할) · YeoboseyoUi.kt(메인 화면 + One UI 스타일 컬러 피커 + 스킨 선택 칩·산책 스위치)
 ├─ MainActivity.kt        권한 3종 순차 요청 → FGS 시작/정지, 테마 포인트 색 주입, EXTRA_OPEN_SETTINGS → 설정 탭
@@ -509,7 +533,6 @@ app/src/main/res/
 ├─ drawable-nodpi/ic_tarantula_base_mask.png   v1.5.4 하이브리드 ① 딥 테마 바디·다리 마스크(512×512 RGBA, 흰색 RGB + 명암 알파, SRC_IN 틴트)
 ├─ drawable-nodpi/ic_tarantula_accent_mask.png v1.5.4 하이브리드 ② 쨍한 포인트(등 쉐브론·관절링) 마스크(512×512 RGBA)
 ├─ drawable-nodpi/ic_tarantula_overlay.png     v1.5.4 하이브리드 ③ 순백 줄무늬·유광 검은 눈·외곽선 오버레이(512×512 RGBA, 무틴트)
-├─ xml/accessibility_service_config.xml       v1.5.4 접근성 서비스 설정(canRetrieveWindowContent · typeViewFocused/SelectionChanged/WindowStateChanged · feedbackGeneric)
 ├─ drawable-nodpi/ic_bubble_spider.png   v1.3.0 거미 에셋(호환용으로 유지·현재 미사용)
 └─ values/colors.xml                     bg #F5F6F8 · icon_bg #1F2937
 ```

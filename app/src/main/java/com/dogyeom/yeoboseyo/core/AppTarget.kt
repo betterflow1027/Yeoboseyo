@@ -89,7 +89,8 @@ data class AppSettings(
     val spiderIdleRoamEnabled: Boolean = false,
     /**
      * v1.5.4 선택된 입력창에 바로 넣기(접근성) — 기본 ON.
-     * 접근성 서비스가 꺼져 있거나 편집 가능한 포커스 입력창이 없으면 기존처럼 부채꼴 다이얼로 안전하게 넘어간다.
+     * v1.5.5 에서 접근성 서비스 자체를 비활성화했지만(Play 프로텍트 대응) SettingsCodec 16필드 저장 호환을 위해
+     * 자리는 그대로 유지한다. 실제 자동 입력 여부는 AutoInputOps.ACCESSIBILITY_ENABLED(false)가 막는다.
      */
     val autoPasteFocusedInput: Boolean = true
 ) {
@@ -112,6 +113,7 @@ data class AppSettings(
 object SettingsCodec {
     /**
      * 현재 저장 필드 수(1.0.1: 8 → 1.1.0: 11 → 1.2.0: 12 → 1.3.0: 13 → v1.5.0: 15 → v1.5.4: autoPasteFocusedInput 추가 = 16).
+     * v1.5.5 에서도 필드 수·순서는 그대로(16) — 접근성 서비스만 비활성화했고 설정 직렬화 호환은 유지한다.
      * 기존 7~15필드 저장값은 새 필드를 기본값(자동 입력 ON)으로 안전 복원한다.
      * v1.5.4 부터 타란툴라는 테마 컬러 하나로 자동 합성되지만, 저장 호환을 위해 spiderSkin 자리는 그대로 둔다.
      */

@@ -332,10 +332,10 @@ class V151DockFixTest {
     // ── ③ 소스 계약 ────────────────────────────────────────────────
 
     @Test
-    fun `version is 1 point 5 point 4 with version code 12`() {
+    fun `version is 1 point 5 point 5 with version code 13`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.5.4\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.5.5\""))
     }
 
     @Test

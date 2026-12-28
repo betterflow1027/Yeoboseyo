@@ -30,7 +30,7 @@ import kotlin.math.hypot
  *  ① 3단 하이브리드 컬러 변환 — 무채색(차콜/검정/흰색) 폴백, 민트/핑크/레드/옐로우 딥 바디·원색 포인트 명도/채도
  *  ② 실크 가닥 3가닥 기하(α 0.22~0.35 · 0.8~1.0dp · 벽 바깥쪽으로) · 꼼지락 상태 머신(6~10초 · 0.9초 · 다리 1~2개)
  *  ③ SettingsCodec 16필드 하위 호환(autoPasteFocusedInput 기본 ON)
- *  ④ YeoboseyoAccessibilityService 매니페스트/설정 계약 · 텍스트 삽입 위치 합성 로직
+ *  ④ (v1.5.5) 접근성 서비스 비활성화 회귀 — 매니페스트·설정 UI 제거 · canAutoInsert 항상 false · 코드 보존 · 텍스트 삽입 위치 합성 로직
  *  ⑤ 3단 마스크 에셋(512×512 RGBA) · 뷰/서비스/UI 소스 계약
  */
 class V154Test {
@@ -330,8 +330,10 @@ class V154Test {
     }
 
     @Test
-    fun `auto insert only runs when enabled service is active and an editable input is focused`() {
-        assertTrue(AutoInputOps.canAutoInsert(enabled = true, serviceActive = true, focusedEditable = true))
+    fun `auto insert is disabled in v1_5_5 and always falls back to the dial`() {
+        // v1.5.5: Play 프로텍트 차단 대응으로 접근성 서비스를 비활성화 — 모든 조건이 참이어도 자동 입력하지 않는다
+        assertFalse(AutoInputOps.ACCESSIBILITY_ENABLED)
+        assertFalse("v1.5.5 비활성화 → 항상 다이얼 fallback", AutoInputOps.canAutoInsert(enabled = true, serviceActive = true, focusedEditable = true))
         assertFalse("설정 OFF", AutoInputOps.canAutoInsert(enabled = false, serviceActive = true, focusedEditable = true))
         assertFalse("권한 꺼짐 → 다이얼 fallback", AutoInputOps.canAutoInsert(enabled = true, serviceActive = false, focusedEditable = true))
         assertFalse("입력창 없음 → 다이얼 fallback", AutoInputOps.canAutoInsert(enabled = true, serviceActive = true, focusedEditable = false))
@@ -344,20 +346,15 @@ class V154Test {
     }
 
     @Test
-    fun `accessibility service is registered in manifest with bind permission and xml config`() {
+    fun `accessibility service is removed from manifest and xml config is deleted in v1_5_5`() {
         val m = manifest
-        assertTrue(m.contains("android:name=\".overlay.YeoboseyoAccessibilityService\""))
-        assertTrue(m.contains("android:permission=\"android.permission.BIND_ACCESSIBILITY_SERVICE\""))
-        assertTrue(m.contains("android.accessibilityservice.AccessibilityService"))
-        assertTrue(m.contains("android:name=\"android.accessibilityservice\""))
-        assertTrue(m.contains("android:resource=\"@xml/accessibility_service_config\""))
-
-        val xml = source("src/main/res/xml/accessibility_service_config.xml")
-        assertTrue(xml.contains("android:canRetrieveWindowContent=\"true\""))
-        assertTrue(xml.contains("typeViewFocused"))
-        assertTrue(xml.contains("typeViewTextSelectionChanged"))
-        assertTrue(xml.contains("typeWindowStateChanged"))
-        assertTrue(xml.contains("android:accessibilityFeedbackType=\"feedbackGeneric\""))
+        assertFalse("BIND_ACCESSIBILITY_SERVICE 권한 제거", m.contains("BIND_ACCESSIBILITY_SERVICE"))
+        assertFalse("접근성 서비스 선언 제거", m.contains("android:name=\".overlay.YeoboseyoAccessibilityService\""))
+        assertFalse("AccessibilityService 인텐트 필터 제거", m.contains("android.accessibilityservice.AccessibilityService"))
+        assertFalse("accessibilityservice meta-data 제거", m.contains("android:name=\"android.accessibilityservice\""))
+        assertFalse("접근성 설정 xml 참조 제거", m.contains("@xml/accessibility_service_config"))
+        assertFalse("accessibility_service_config.xml 삭제", locate("src/main/res/xml/accessibility_service_config.xml") != null)
+        assertFalse("접근성 문자열 제거", source("src/main/res/values/strings.xml").contains("accessibility_service"))
     }
 
     @Test
@@ -375,9 +372,11 @@ class V154Test {
         assertTrue(src.contains("fun isEnabledInSettings(context: Context): Boolean"))
         assertTrue(src.contains("Settings.ACTION_ACCESSIBILITY_SETTINGS"))
 
-        // 서비스 흐름: STT 완료 → 설정 ON + 접근성 활성 + 편집 가능 입력창이면 자동 입력, 아니면 다이얼 fallback
+        // 서비스 흐름: v1.5.5 비활성화 플래그(false)가 자동 입력 분기를 막고 항상 다이얼/공유 fallback 으로 간다
         val s = codeOnly(service)
-        assertTrue(s.contains("if (s.autoPasteFocusedInput)"))
+        assertTrue(s.contains("if (AutoInputOps.ACCESSIBILITY_ENABLED && s.autoPasteFocusedInput)"))
+        // 코드는 향후 재활성화를 위해 보존된다
+        assertTrue(s.contains("finishAutoInsert(acc, text)"))
         assertTrue(s.contains("AutoInputOps.canAutoInsert(true, true, acc.hasFocusedEditableInput())"))
         assertTrue(s.contains("acc.insertIntoFocusedInput(text)"))
         assertTrue(s.contains("showInsertedCapsule()"))
@@ -395,18 +394,19 @@ class V154Test {
     }
 
     @Test
-    fun `settings screen shows auto paste switch badge and accessibility permission button`() {
+    fun `settings screen has no auto paste switch badge or accessibility permission button in v1_5_5`() {
         val u = codeOnly(ui)
         val settingsTab = u.substring(u.indexOf("private fun SettingsTab("), u.indexOf("private fun ColorPickerModal("))
-        assertTrue(settingsTab.contains("AutoInputOps.SETTING_TITLE"))
-        assertTrue(settingsTab.contains("AutoInputOps.SETTING_GUIDE"))
-        assertTrue(settingsTab.contains("AutoInputOps.STATUS_GRANTED"))
-        assertTrue(settingsTab.contains("AutoInputOps.STATUS_NEEDED"))
-        assertTrue(settingsTab.contains("AutoInputOps.PERMISSION_BUTTON_LABEL"))
-        assertTrue(settingsTab.contains("checked = settings.autoPasteFocusedInput"))
-        assertTrue(settingsTab.contains("it.copy(autoPasteFocusedInput = on)"))
-        assertTrue(settingsTab.contains("YeoboseyoAccessibilityService.openAccessibilitySettings(context)"))
-        assertTrue(u.contains("YeoboseyoAccessibilityService.isEnabledInSettings(context)"))
+        assertFalse(settingsTab.contains("AutoInputOps.SETTING_TITLE"))
+        assertFalse(settingsTab.contains("AutoInputOps.SETTING_GUIDE"))
+        assertFalse(settingsTab.contains("AutoInputOps.STATUS_GRANTED"))
+        assertFalse(settingsTab.contains("AutoInputOps.STATUS_NEEDED"))
+        assertFalse(settingsTab.contains("AutoInputOps.PERMISSION_BUTTON_LABEL"))
+        assertFalse(settingsTab.contains("checked = settings.autoPasteFocusedInput"))
+        assertFalse(settingsTab.contains("it.copy(autoPasteFocusedInput = on)"))
+        assertFalse(settingsTab.contains("YeoboseyoAccessibilityService.openAccessibilitySettings(context)"))
+        assertFalse(u.contains("YeoboseyoAccessibilityService"))
+        assertFalse("안내 8번(접근성 자동 입력) 문구 제거", u.contains("접근성을 허용하면"))
     }
 
     // ── ⑤ 3단 마스크 에셋 · 뷰 연결 계약 ───────────────────────
@@ -471,9 +471,9 @@ class V154Test {
     }
 
     @Test
-    fun `version is 1 point 5 point 4 with version code 12`() {
+    fun `version is 1 point 5 point 5 with version code 13`() {
         val g = gradle
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.5.4\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.5.5\""))
     }
 }

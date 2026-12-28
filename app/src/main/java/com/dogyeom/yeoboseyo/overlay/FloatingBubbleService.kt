@@ -2573,8 +2573,9 @@ class FloatingBubbleService : Service(), RecognitionListener {
         }
 
         val s = AppRepository.settings.value
-        // v1.5.4: 선택된 입력창에 바로 넣기 — 권한이 꺼져 있거나 입력창이 없으면 기존 다이얼/공유로 fallback
-        if (s.autoPasteFocusedInput) {
+        // v1.5.4: 선택된 입력창에 바로 넣기 — v1.5.5 에서 접근성 서비스 비활성화(ACCESSIBILITY_ENABLED=false)되어
+        // 이 분기는 실행되지 않고, 항상 아래 deliverRecognizedText 의 부채꼴 다이얼/공유 흐름으로 간다.
+        if (AutoInputOps.ACCESSIBILITY_ENABLED && s.autoPasteFocusedInput) {
             val acc = YeoboseyoAccessibilityService.activeInstance
             if (acc != null && AutoInputOps.canAutoInsert(true, true, acc.hasFocusedEditableInput())) {
                 // 듣기 캡슐을 먼저 접어 원래 앱 입력창으로 포커스를 돌려준 뒤, 잠깐 뒤 그 자리에 끼워 넣는다

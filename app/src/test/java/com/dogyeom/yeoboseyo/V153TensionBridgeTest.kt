@@ -638,9 +638,9 @@ class V153TensionBridgeTest {
     }
 
     @Test
-    fun `version is 1 point 5 point 4 with version code 12`() {
+    fun `version is 1 point 5 point 5 with version code 13`() {
         val g = source("build.gradle.kts")
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.5.4\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.5.5\""))
     }
 }

@@ -16,6 +16,13 @@ import com.dogyeom.yeoboseyo.core.AutoInputOps
 /**
  * v1.5.4 선택된 입력창 자동 입력 — 접근성 서비스.
  *
+ * ⚠️ v1.5.5: Google Play 프로텍트 차단(`기기 보호를 위해 앱 차단됨`) 대응으로 **비활성화**했다.
+ *  - AndroidManifest.xml 에서 이 서비스 선언(BIND_ACCESSIBILITY_SERVICE · AccessibilityService 인텐트 · meta-data)을 제거했고,
+ *    res/xml/accessibility_service_config.xml 과 관련 문자열도 삭제했다.
+ *  - AutoInputOps.ACCESSIBILITY_ENABLED = false 라서 FloatingBubbleService 도 이 서비스를 절대 호출하지 않는다.
+ *  - 향후 다시 켜려면: 이 클래스 그대로 두고, 매니페스트에 `service` 선언·권한·인텐트 필터·meta-data,
+ *    res/xml/accessibility_service_config.xml, 문자열을 되돌린 뒤 ACCESSIBILITY_ENABLED = true 로 바꾼다.
+ *
  *  - 설정에서 사용자가 직접 켠 경우에만 동작한다(`Settings.ACTION_ACCESSIBILITY_SETTINGS`).
  *  - 받는 이벤트: 포커스·텍스트 선택·창 상태 변경 알림만(typeViewFocused · typeViewTextSelectionChanged ·
  *    typeWindowStateChanged). [onAccessibilityEvent] 에서는 아무 내용도 읽지도 저장하지도 않는다.
